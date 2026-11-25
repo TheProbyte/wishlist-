@@ -25,7 +25,8 @@
 		giverName,
 		error = null,
 		preview = false,
-		lane = []
+		lane = [],
+		groupBy = null
 	}: {
 		items: GiverItem[];
 		categories: Category[];
@@ -34,6 +35,8 @@
 		preview?: boolean;
 		/** The most wanted few, shown big in a row above the rest. */
 		lane?: GiverItem[];
+		/** Sections: the gifts still to pick, under a heading each (by store). */
+		groupBy?: ((i: GiverItem) => string) | null;
 	} = $props();
 
 	/* Taken: someone's getting it, or the chip-ins cover the price. Yours (either way) isn't "taken". */
@@ -81,6 +84,17 @@
 	const open = $derived(built.cap(items.filter((i) => !isMine(i) && !isTaken(i))));
 	const taken = $derived(items.filter((i) => !isMine(i) && isTaken(i)));
 	let showTaken = $state(false);
+	const groups = $derived.by(() => {
+		if (!groupBy) return null;
+		const out: { name: string; items: GiverItem[] }[] = [];
+		for (const i of open) {
+			const name = groupBy(i);
+			const g = out.find((x) => x.name === name);
+			if (g) g.items.push(i);
+			else out.push({ name, items: [i] });
+		}
+		return out;
+	});
 	const claimingItem = $derived(items.find((i) => i.id === claimingId) ?? lane.find((i) => i.id === claimingId));
 	const catIcon = (id: string | null) => (id ? (categories.find((c) => c.id === id)?.icon ?? null) : null);
 
@@ -262,9 +276,21 @@
 	</section>
 {/if}
 
-<div class="grid grid-cols-2 gap-2.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-	{#each open as item, i (item.id)}<div class="grid" animate:flip={{ duration: dur(260) }} out:scale={{ start: 0.85, duration: dur(220) }}>{@render giftCard(item, i)}</div>{/each}
-</div>
+{#if groups}
+	<!-- By store: a section for each, so you can see what to get where. -->
+	{#each groups as g (g.name)}
+		<section class="mb-6" aria-label={g.name}>
+			<h2 class="mb-2.5 flex items-center gap-2 text-sm font-bold text-fg-muted"><Icon name="store" size={15} class="text-mustard-400" /><span class="min-w-0 truncate">{g.name}</span><span class="text-fg-faint">{g.items.length}</span></h2>
+			<div class="grid grid-cols-2 gap-2.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+				{#each g.items as item, i (item.id)}<div class="grid" animate:flip={{ duration: dur(260) }} out:scale={{ start: 0.85, duration: dur(220) }}>{@render giftCard(item, i)}</div>{/each}
+			</div>
+		</section>
+	{/each}
+{:else}
+	<div class="grid grid-cols-2 gap-2.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+		{#each open as item, i (item.id)}<div class="grid" animate:flip={{ duration: dur(260) }} out:scale={{ start: 0.85, duration: dur(220) }}>{@render giftCard(item, i)}</div>{/each}
+	</div>
+{/if}
 
 {#if taken.length && !preview}
 	<!-- Already taken: folded into one strip at the bottom; tap to look. -->
