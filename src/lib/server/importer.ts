@@ -4,7 +4,7 @@ import type { ImportResult } from '../types';
  * Turns a product URL from any shop into title, image, price and specifics.
  *
  * Order of attempts, each filling whatever the previous ones left empty:
- *   1. Shop adapter (Amazon)
+ *   1. Shop adapter (Amazon; Walmart's tidy links)
  *   2. schema.org Product data (JSON-LD), which most shops publish for Google
  *   3. Open Graph / product meta tags
  *   4. Plain <title> and the URL itself
@@ -74,10 +74,16 @@ export async function importProduct(input: string): Promise<ImportResult> {
 		return finish(r, url);
 	}
 
-	// Short links (a.co, amzn.to, bit.ly) only become a product URL after redirects.
+	// Short links (a.co, amzn.to, bit.ly) only become a product URL after redirects. A shop that
+	// sends the server to its robot check instead (Walmart's /blocked) keeps the gift's own link.
 	let finalUrl = url;
+	let walled = false;
 	try {
-		if (res.url) finalUrl = new URL(res.url);
+		if (res.url) {
+			const landed = new URL(res.url);
+			if (isBotWallUrl(landed)) walled = true;
+			else finalUrl = landed;
+		}
 	} catch {
 		/* keep the original */
 	}
@@ -91,7 +97,17 @@ export async function importProduct(input: string): Promise<ImportResult> {
 	}
 
 	const html = await readCapped(res).catch(() => '');
+	if (walled) {
+		const r = baseResult(finalUrl);
+		r.blocked = true;
+		return finish(r, finalUrl);
+	}
 	return parseProductPage(finalUrl, html, { status: res.status });
+}
+
+/** Where shops send robots they won't serve: Walmart's /blocked, Amazon's captcha. */
+function isBotWallUrl(url: URL): boolean {
+	return (isWalmart(url) && /^\/blocked\b/i.test(url.pathname)) || /validateCaptcha|\/captcha\b/i.test(url.pathname);
 }
 
 /** The parsing half of the importer: no network, so it can be tested with saved pages. */
@@ -100,7 +116,7 @@ export function parseProductPage(url: URL, html: string, opts: { status?: number
 	const status = opts.status ?? 200;
 	if (status === 403 || status === 429 || status === 503) result.blocked = true;
 
-	if (isAmazon(url) && isAmazonBotWall(html)) {
+	if ((isAmazon(url) && isAmazonBotWall(html)) || isPerimeterXWall(html)) {
 		result.blocked = true;
 		return finish(result, url);
 	}
@@ -113,7 +129,7 @@ export function parseProductPage(url: URL, html: string, opts: { status?: number
 
 function baseResult(url: URL): ImportResult {
 	const amazon = isAmazon(url);
-	const result = empty((amazon ? amazonCanonical(url) : stripTracking(url)).toString());
+	const result = empty((amazon ? amazonCanonical(url) : isWalmart(url) ? walmartCanonical(url) : stripTracking(url)).toString());
 	result.store = storeName(url);
 	if (amazon) result.currency = amazonCurrency(url.hostname);
 	fillFromUrl(result, url);
@@ -140,7 +156,7 @@ function empty(url: string, error?: string): ImportResult {
 }
 
 const BLOCK_TITLES =
-	/^(access denied|just a moment|attention required|are you a (human|robot)|robot check|security check|captcha|page not found|404|403|forbidden|error|sorry!?|pardon our interruption)\b/i;
+	/^(access denied|just a moment|attention required|are you a (human|robot)|robot or human|robot check|security check|captcha|page not found|404|403|forbidden|error|sorry!?|pardon our interruption)\b/i;
 
 function finish(r: ImportResult, original: URL): ImportResult {
 	// Bot walls and error pages still have a <title>; don't mistake them for a product.
@@ -157,7 +173,11 @@ function finish(r: ImportResult, original: URL): ImportResult {
 	r.images = [...new Set(r.images.filter(Boolean))].slice(0, 8);
 	if (!r.image_url && r.images.length) r.image_url = r.images[0];
 	r.ok = Boolean(r.title && (r.image_url || r.price_cents != null));
-	if (r.blocked && !r.error) r.error = `${r.store ?? 'The shop'} blocked the automatic lookup. Fill in what’s missing, or try again in a minute.`;
+	if (r.blocked && !r.error)
+		r.error =
+			r.store === 'Walmart'
+				? 'Walmart doesn’t let our server read its pages, so the name comes from the link. Add the price and a photo here, or open the gift on Walmart and use the “Add to The Giver” bookmark: it reads the page on your screen.'
+				: `${r.store ?? 'The shop'} blocked the automatic lookup. Fill in what’s missing, or try again in a minute.`;
 	return r;
 }
 
@@ -181,6 +201,24 @@ async function readCapped(res: Response): Promise<string> {
 		if (off >= total) break;
 	}
 	return new TextDecoder('utf-8', { fatal: false }).decode(all);
+}
+
+/* ---------------------------------------------------------------- Walmart */
+
+function isWalmart(url: URL): boolean {
+	return /(^|\.)walmart\.(com|ca)$/i.test(url.hostname);
+}
+
+/** A Walmart product link without its tracking tail: /ip/<name>/<item number>. */
+function walmartCanonical(url: URL): URL {
+	const m = url.pathname.match(/^\/ip\/(?:([^/]+)\/)?(\d+)/i);
+	if (!m) return stripTracking(url);
+	return new URL(`https://${url.hostname}/ip/${m[1] ? `${m[1]}/` : ''}${m[2]}`);
+}
+
+/** PerimeterX's "Robot or human?" page (Walmart and others), served instead of the product. */
+function isPerimeterXWall(html: string): boolean {
+	return /px-captcha/i.test(html) && /<title>\s*Robot or human/i.test(html);
 }
 
 /* ---------------------------------------------------------------- Amazon */
@@ -436,6 +474,7 @@ function titleFromSlug(url: URL): string | null {
 		.replace(/\.(html?|php|aspx?)$/i, '')
 		.replace(/[-_+]+/g, ' ')
 		.replace(/\b\w/g, (c) => c.toUpperCase())
+		.replace(/(?<=\S )(A|An|And|As|At|By|For|In|Of|On|Or|The|To|With)(?= )/g, (w) => w.toLowerCase())
 		.trim();
 }
 
@@ -942,5 +981,79 @@ export async function importAmazonWishlist(input: string, fetcher: typeof fetch 
 		return { items: [], blocked: blocked || signIn, saw: signIn ? 'its sign-in page' : pageTitle ? `a page titled “${pageTitle}” (${res.status})` : `an empty page (${res.status})` };
 	} catch {
 		return { items: [], blocked: true, saw: 'nothing (it didn’t answer in time)' };
+	}
+}
+
+/* ------------------------------------------------------------ Elfster wish lists */
+
+/**
+ * An Elfster wish list link: elfster.com/w/<profile>/<list> (what Elfster's share button gives),
+ * or /profile/<user>/wish-lists/<list id>.
+ */
+export function elfsterList(url: URL): { profile: string; slug: string } | { id: string } | null {
+	if (!/(^|\.)elfster\.com$/i.test(url.hostname)) return null;
+	const w = url.pathname.match(/^\/w\/([^/]+)\/([^/]+)/i);
+	if (w) return { profile: decodeURIComponent(w[1]), slug: decodeURIComponent(w[2]) };
+	const p = url.pathname.match(/^\/profile\/[^/]+\/wish-lists\/([0-9a-f-]{36})/i);
+	return p ? { id: p[1] } : null;
+}
+export const isElfsterList = (url: URL) => elfsterList(url) !== null;
+
+type ElfsterWish = {
+	title?: string;
+	sourceUrl?: string | null;
+	url?: string | null;
+	imageUrl?: string | null;
+	imageUrlIsDefault?: boolean;
+	price?: { amount?: number | null; currency?: string | null } | null;
+	sortPriority?: number;
+};
+
+/** Elfster's wishes as gifts: the shop's own link (not Elfster's click tracker), photo, price. */
+export function parseElfsterWishes(wishes: unknown): ImportHint[] {
+	if (!Array.isArray(wishes)) return [];
+	const unwrap = (link: string | null | undefined) => {
+		try {
+			return link ? new URL(link).searchParams.get('url') : null;
+		} catch {
+			return null;
+		}
+	};
+	return (wishes as ElfsterWish[])
+		.filter((w) => w && typeof w.title === 'string' && w.title.trim())
+		.sort((a, b) => (a.sortPriority ?? 0) - (b.sortPriority ?? 0))
+		.map((w) => ({
+			url: w.sourceUrl || unwrap(w.url) || undefined,
+			title: w.title!.trim(),
+			image_url: w.imageUrl && !w.imageUrlIsDefault ? w.imageUrl : null,
+			price: typeof w.price?.amount === 'number' ? w.price.amount : null,
+			currency: w.price?.currency ?? null
+		}));
+}
+
+/**
+ * Read the gifts off a public Elfster wish list. Elfster's site draws lists in the browser from
+ * its own public data (the list, then its wishes), so that's what's read here.
+ */
+export async function importElfsterList(input: string, fetcher: typeof fetch = fetch): Promise<WishlistImport> {
+	const url = normaliseUrl(input);
+	const ref = url ? elfsterList(url) : null;
+	if (!ref) return { items: [], blocked: false };
+	const api = (path: string) => fetcher(`https://www.elfster.com${path}`, { headers: { ...BROWSER_HEADERS, accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+	try {
+		let id: string;
+		if ('id' in ref) id = ref.id;
+		else {
+			const res = await api(`/v1/u/${encodeURIComponent(ref.profile)}/w/${encodeURIComponent(ref.slug)}`);
+			if (!res.ok) return { items: [], blocked: res.status === 401 || res.status === 403, saw: `HTTP ${res.status}` };
+			const list = (await res.json()) as { wishlistId?: string };
+			if (!list.wishlistId) return { items: [], blocked: false, saw: 'no list' };
+			id = list.wishlistId;
+		}
+		const res = await api(`/v1/wishlists/${encodeURIComponent(id)}/wishes?limit=500`);
+		if (!res.ok) return { items: [], blocked: res.status === 401 || res.status === 403, saw: `HTTP ${res.status}` };
+		return { items: parseElfsterWishes(await res.json()), blocked: false };
+	} catch {
+		return { items: [], blocked: false, saw: 'no answer' };
 	}
 }

@@ -14,7 +14,7 @@
 	/**
 	 * Add a gift from anywhere: a pasted link (?url=), the phone's share menu (?url= / ?text=),
 	 * or the "Add to The Giver" bookmark (#{...} with what it read from the page, or a whole
-	 * Amazon wish list).
+	 * Amazon or Elfster wish list).
 	 */
 	let { data, form }: PageProps = $props();
 
@@ -36,6 +36,20 @@
 	function firstUrl(text: string | null): string | null {
 		return text?.match(/https?:\/\/\S+/)?.[0] ?? null;
 	}
+	/** The product's name as the share menu gave it ("… - Walmart.com"), if it gave one. */
+	function sharedName(params: { get(name: string): string | null }): string | null {
+		for (const raw of [params.get('title'), params.get('text')]) {
+			const t = (raw ?? '')
+				.replace(/https?:\/\/\S+/g, '')
+				.replace(/^(check (this|it) out|look at this|i found this)[^:]*:\s*/i, '')
+				.replace(/\s*[-|–:]\s*(walmart|amazon|target|etsy)(\.com)?\s*$/i, '')
+				.trim();
+			if (t.length >= 4 && !/^(walmart|amazon|target|etsy)(\.com)?$/i.test(t)) return t.slice(0, 200);
+		}
+		return null;
+	}
+	// When the shop wouldn't let us read the page, the name the share menu gave is the best one.
+	let fallbackTitle: string | null = null;
 
 	async function load(body: unknown) {
 		phase = 'loading';
@@ -50,7 +64,7 @@
 			}
 			draft = {
 				url: r.url,
-				title: r.title ?? '',
+				title: (!r.ok && fallbackTitle) || r.title || '',
 				image_url: r.image_url,
 				images: r.images ?? [],
 				price_cents: r.price_cents,
@@ -96,6 +110,7 @@
 		}
 		// From a pasted link or the share menu.
 		const url = firstUrl(params.get('url')) ?? firstUrl(params.get('text')) ?? (params.get('url') || null);
+		fallbackTitle = sharedName(params);
 		if (url) return void load({ url });
 		phase = 'empty';
 	});
@@ -158,7 +173,7 @@
 		>
 			{#if notice}<p class="mb-4 flex gap-2 text-sm font-medium text-rust-300"><Icon name="alert" size={18} />{notice}</p>{/if}
 			<label class="block">
-				<span class="label">Link to the gift, or to an Amazon wish list</span>
+				<span class="label">Link to the gift, or to an Amazon or Elfster wish list</span>
 				<div class="flex gap-2">
 					<input class="field" name="url" required placeholder="https://" />
 					<button class="btn-primary shrink-0">Add</button>

@@ -321,3 +321,63 @@ test('import keeps the full name in the notes when it shortens the title', async
 	assert.equal(r.description, full);
 	assert.equal(r.category_id, guessCategory(full));
 });
+
+test('Walmart: its robot check is never taken for the product', async () => {
+	const { parseProductPage } = await import('../src/lib/server/importer.ts');
+	const link = new URL('https://www.walmart.com/ip/Best-Choice-Products-4-5ft-Artificial-Christmas-Tree-with-Viral-Twinkling-Lights-Remote-Control-Pre-Lit-Spruce/20602962562?athAsset=eyJhdGhjcGlkIjoiMjA2MDI5NjI1NjIifQ%3D%3D&athena=true&athbdg=L1800&sid=824225c6');
+	const r = parseProductPage(link, fixture('walmart-robot.html'));
+	assert.equal(r.blocked, true);
+	assert.ok(!/robot/i.test(r.title ?? ''), `title was ${r.title}`);
+	// The name comes from the link, and the link loses its tracking tail.
+	assert.match(r.title ?? '', /Christmas Tree/);
+	assert.equal(r.url, 'https://www.walmart.com/ip/Best-Choice-Products-4-5ft-Artificial-Christmas-Tree-with-Viral-Twinkling-Lights-Remote-Control-Pre-Lit-Spruce/20602962562');
+	assert.equal(r.store, 'Walmart');
+	assert.match(r.error ?? '', /Walmart/);
+});
+
+test('Walmart: sent to /blocked, the gift keeps its own link', async () => {
+	const { importProduct } = await import('../src/lib/server/importer.ts');
+	const real = globalThis.fetch;
+	globalThis.fetch = (async () => {
+		const res = new Response(fixture('walmart-robot.html'), { status: 200, headers: { 'content-type': 'text/html' } });
+		Object.defineProperty(res, 'url', { value: 'https://www.walmart.com/blocked?url=L2lwLzIwNjAyOTYyNTYy&uuid=x' });
+		return res;
+	}) as typeof fetch;
+	try {
+		const r = await importProduct('https://www.walmart.com/ip/Best-Choice-Products-Christmas-Tree/20602962562?sid=abc');
+		assert.equal(r.url, 'https://www.walmart.com/ip/Best-Choice-Products-Christmas-Tree/20602962562');
+		assert.equal(r.blocked, true);
+		assert.equal(r.title, 'Best Choice Products Christmas Tree');
+	} finally {
+		globalThis.fetch = real;
+	}
+});
+
+test('Elfster: a public wish list comes in with shop links, photos and prices', async () => {
+	const { importElfsterList, isElfsterList, parseElfsterWishes } = await import('../src/lib/server/importer.ts');
+	assert.ok(isElfsterList(new URL('https://www.elfster.com/w/someone-ab12cd/my-wishlist')));
+	assert.ok(!isElfsterList(new URL('https://www.elfster.com/shop/gift-guides/359')));
+	const wishes = JSON.parse(fixture('elfster-wishes.json'));
+	const items = parseElfsterWishes(wishes);
+	assert.equal(items.length, 4);
+	// The shop's own link, never Elfster's click tracker.
+	for (const i of items) assert.ok(i.url && !/elfster\.com\/v1\/links/.test(i.url), i.url);
+	const belt = items.find((i) => /belt/i.test(i.title ?? ''))!;
+	assert.equal(belt.price, 80);
+	assert.equal(belt.currency, 'USD');
+	assert.ok(items.every((i) => i.image_url?.startsWith('https://')));
+	// Through the two public addresses Elfster's own site uses.
+	const asked: string[] = [];
+	const fetcher = (async (u: string) => {
+		asked.push(u);
+		if (u.includes('/v1/u/')) return new Response(fixture('elfster-list.json'), { status: 200 });
+		return new Response(JSON.stringify(wishes), { status: 200 });
+	}) as unknown as typeof fetch;
+	const got = await importElfsterList('https://www.elfster.com/w/someone-ab12cd/my-wishlist', fetcher);
+	assert.equal(got.items.length, 4);
+	assert.match(asked[0], /\/v1\/u\/someone-ab12cd\/w\/my-wishlist$/);
+	assert.match(asked[1], /\/v1\/wishlists\/11111111-2222-4333-8444-555555555555\/wishes/);
+	// A private list: nothing, and it says so.
+	const priv = await importElfsterList('https://www.elfster.com/w/someone/secret', (async () => new Response('{}', { status: 403 })) as unknown as typeof fetch);
+	assert.deepEqual([priv.items.length, priv.blocked], [0, true]);
+});

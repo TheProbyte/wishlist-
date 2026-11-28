@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { importAmazonWishlist, importProduct, importWithHint, isAmazonWishlist, normaliseUrl, resolveShortLink, type ImportHint } from '#lib/server/importer.ts';
+import { importAmazonWishlist, importElfsterList, importProduct, importWithHint, isAmazonWishlist, isElfsterList, normaliseUrl, resolveShortLink, type ImportHint } from '#lib/server/importer.ts';
 import { giftKey } from '#lib/format.ts';
 import type { RequestHandler } from './$types';
 
@@ -22,7 +22,7 @@ async function findDuplicate(locals: App.Locals, ...urls: (string | null | undef
 }
 
 /**
- * Read a gift (or a whole Amazon wish list) from a link.
+ * Read a gift (or a whole Amazon or Elfster wish list) from a link.
  *   { url }                 - fetch and read the page
  *   { url, hint }           - details the bookmark button already read; fetch only for gaps
  *   { items: [hint, ...] }  - a wish list the bookmark button read
@@ -50,6 +50,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			error: blocked
 				? `Amazon wouldn’t show that list to our server (it sent ${saw}). ${bookmark}`
 				: `Couldn’t find any gifts on that list (Amazon sent ${saw}). If it’s set to Public, Amazon is probably hiding it from servers. ${bookmark}`
+		});
+	}
+	if (url && isElfsterList(url)) {
+		const { items, blocked } = await importElfsterList(raw);
+		if (items.length) return json({ kind: 'wishlist', items: await Promise.all(items.map((h) => importWithHint(h, false))) });
+		return json({
+			kind: 'wishlist',
+			items: [],
+			error: blocked
+				? 'That Elfster list is private, so only its owner can see it. On Elfster, set it to Public (or share a public list) and paste the link again.'
+				: 'Couldn’t find any gifts on that Elfster list. Check it has gifts on it and is set to Public, then try again.'
 		});
 	}
 	// The duplicate check runs alongside reading the shop's page, so it adds no wait.
