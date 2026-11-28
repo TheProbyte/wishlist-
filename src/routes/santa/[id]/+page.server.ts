@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { drawNames, exchangeFor } from '#lib/server/santa.ts';
+import { drawUnits, exchangeFor, unitsOf } from '#lib/server/santa.ts';
 import { later, notify } from '#lib/server/push.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -13,22 +13,43 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		// wish list (never who has whom).
 		locals.db
 			.prepare(
-				`SELECT u.id, u.name, u.avatar_url, u.sticker, m.seen_at,
+				`SELECT u.id, u.name, u.avatar_url, u.sticker, m.seen_at, m.partner_id,
 				        (SELECT COUNT(*) FROM items i WHERE i.list_id = 'mst_' || u.id) AS gift_count
 				 FROM exchange_members m JOIN users u ON u.id = m.user_id WHERE m.exchange_id = ? ORDER BY m.joined_at`
 			)
 			.bind(x.id)
-			.all<{ id: string; name: string; avatar_url: string | null; sticker: string | null; seen_at: number | null; gift_count: number }>(),
-		// Only ever your own match: nobody, not even the organiser, sees the others.
-		x.recipient_id ? locals.db.prepare('SELECT id, name, avatar_url, sticker FROM users WHERE id = ?').bind(x.recipient_id).first<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>() : null,
+			.all<{ id: string; name: string; avatar_url: string | null; sticker: string | null; seen_at: number | null; partner_id: string | null; gift_count: number }>(),
+		// Only ever your own match (in couples, the couple): nobody, not even the organiser, sees the others.
+		x.recipient_id
+			? locals.db
+					.prepare(
+						`SELECT u.id, u.name, u.avatar_url, u.sticker FROM users u WHERE u.id = ?1
+						 UNION ALL
+						 SELECT u.id, u.name, u.avatar_url, u.sticker FROM exchange_members r JOIN users u ON u.id = r.partner_id
+						 WHERE ?2 = 1 AND r.exchange_id = ?3 AND r.user_id = ?1
+						   AND EXISTS (SELECT 1 FROM exchange_members p WHERE p.exchange_id = ?3 AND p.user_id = r.partner_id AND p.partner_id = ?1)`
+					)
+					.bind(x.recipient_id, x.couples ? 1 : 0, x.id)
+					.all<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>()
+			: null,
 		organiser ? locals.db.prepare('SELECT a, b FROM exchange_apart WHERE exchange_id = ?').bind(x.id).all<{ a: string; b: string }>() : null
 	]);
+	// Couples are only couples both ways round (and while both are in).
+	const ids = new Set(members.map((m) => m.id));
+	const partnerOf = (m: { id: string; partner_id: string | null }) =>
+		m.partner_id && ids.has(m.partner_id) && members.find((o) => o.id === m.partner_id)?.partner_id === m.id ? m.partner_id : null;
+	const couples = !!x.couples;
 	return {
-		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency, exchange_date: x.exchange_date, drawn: !!x.drawn_at, invite_token: x.invite_token },
+		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency, exchange_date: x.exchange_date, drawn: !!x.drawn_at, invite_token: x.invite_token, couples },
 		isOrganiser: organiser,
-		members: members.map((m) => ({ id: m.id, name: m.name, avatar_url: m.avatar_url, sticker: m.sticker, ...(organiser ? { seen: !!m.seen_at, gifts: m.gift_count } : {}) })),
+		members: members.map((m) => ({ id: m.id, name: m.name, avatar_url: m.avatar_url, sticker: m.sticker, partner: couples ? partnerOf(m) : null, ...(organiser ? { seen: !!m.seen_at, gifts: m.gift_count } : {}) })),
+		// How many draw: couples count once.
+		units: unitsOf(members.map((m) => ({ user_id: m.id, partner_id: m.partner_id })), couples).length,
 		apart: apart?.results ?? [],
-		recipient
+		// Who you're giving to: one person, or a couple.
+		recipients: recipient?.results ?? [],
+		// In couples, who you're giving with.
+		partner: couples ? (members.find((m) => m.id === partnerOf(members.find((o) => o.id === locals.user.id) ?? { id: '', partner_id: null })) ?? null) : null
 	};
 };
 
@@ -41,11 +62,13 @@ async function organiser(locals: App.Locals, id: string) {
 export const actions: Actions = {
 	draw: async ({ locals, params }) => {
 		const x = await organiser(locals, params.id);
-		const { results } = await locals.db.prepare('SELECT user_id FROM exchange_members WHERE exchange_id = ?').bind(x.id).all<{ user_id: string }>();
-		if (results.length < 3) return fail(400, { error: 'You need at least 3 people to draw names.' });
+		const { results } = await locals.db.prepare('SELECT user_id, partner_id FROM exchange_members WHERE exchange_id = ?').bind(x.id).all<{ user_id: string; partner_id: string | null }>();
+		// In couples, each couple draws (and is drawn) as one.
+		const units = unitsOf(results, !!x.couples);
+		if (units.length < 3) return fail(400, { error: x.couples ? 'You need at least 3 couples to draw names.' : 'You need at least 3 people to draw names.' });
 		const { results: apart } = await locals.db.prepare('SELECT a, b FROM exchange_apart WHERE exchange_id = ?').bind(x.id).all<{ a: string; b: string }>();
-		const pairs = drawNames(
-			results.map((r) => r.user_id),
+		const pairs = drawUnits(
+			units,
 			Math.random,
 			apart.map((p) => [p.a, p.b] as [string, string])
 		);
@@ -61,7 +84,7 @@ export const actions: Actions = {
 				results
 					.filter((r) => r.user_id !== locals.user.id)
 					.map((r) =>
-						notify(locals.db, r.user_id, { title: `Names are drawn for ${x.name}`, body: 'Open your slip to see who you’ve got. Shh!', url: `/santa/${x.id}`, tag: `santa-${x.id}` }, { kind: 'drawn', ref: `${x.id}|${Date.now()}` })
+						notify(locals.db, r.user_id, { title: `Names are drawn for ${x.name}`, body: x.couples ? 'Open your slip to see which couple you two have. Shh!' : 'Open your slip to see who you’ve got. Shh!', url: `/santa/${x.id}`, tag: `santa-${x.id}` }, { kind: 'drawn', ref: `${x.id}|${Date.now()}` })
 					)
 			)
 		);
@@ -72,7 +95,10 @@ export const actions: Actions = {
 		if (x.drawn_at) return fail(400, { error: 'Names are already drawn.' });
 		const who = String((await request.formData()).get('user') ?? '');
 		if (who === x.owner_id) return fail(400, { error: 'The organiser stays in.' });
-		await locals.db.prepare('DELETE FROM exchange_members WHERE exchange_id = ? AND user_id = ?').bind(x.id, who).run();
+		await locals.db.batch([
+			locals.db.prepare('DELETE FROM exchange_members WHERE exchange_id = ? AND user_id = ?').bind(x.id, who),
+			locals.db.prepare('UPDATE exchange_members SET partner_id = NULL WHERE exchange_id = ? AND partner_id = ?').bind(x.id, who)
+		]);
 		return { removed: who };
 	},
 	leave: async ({ locals, params }) => {
@@ -80,7 +106,10 @@ export const actions: Actions = {
 		if (!x) error(404, 'Not found');
 		if (x.owner_id === locals.user.id) return fail(400, { error: 'You’re the organiser: delete it instead.' });
 		if (x.drawn_at) return fail(400, { error: 'Names are already drawn, so leaving would leave someone without a giver. Ask the organiser to reopen it first.' });
-		await locals.db.prepare('DELETE FROM exchange_members WHERE exchange_id = ? AND user_id = ?').bind(x.id, locals.user.id).run();
+		await locals.db.batch([
+			locals.db.prepare('DELETE FROM exchange_members WHERE exchange_id = ? AND user_id = ?').bind(x.id, locals.user.id),
+			locals.db.prepare('UPDATE exchange_members SET partner_id = NULL WHERE exchange_id = ? AND partner_id = ?').bind(x.id, locals.user.id)
+		]);
 		redirect(303, '/people');
 	},
 	/** The organiser can delete it at any time, drawn or not: everyone's match goes with it. */
@@ -107,6 +136,38 @@ export const actions: Actions = {
 		const form = await request.formData();
 		await locals.db.prepare('DELETE FROM exchange_apart WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, String(form.get('a')), String(form.get('b'))).run();
 		return { together: true };
+	},
+	/** Couples give to couples: each couple draws another couple, and shares one slip. */
+	couples: async ({ request, locals, params }) => {
+		const x = await organiser(locals, params.id);
+		if (x.drawn_at) return fail(400, { error: 'Names are already drawn. Reopen it first.' });
+		const on = (await request.formData()).get('on') === '1';
+		await locals.db.prepare('UPDATE exchanges SET couples = ? WHERE id = ?').bind(on ? 1 : 0, x.id).run();
+		return { couples: on };
+	},
+	/** Pair two people up as a couple (each leaves any couple they were in). */
+	pair: async ({ request, locals, params }) => {
+		const x = await organiser(locals, params.id);
+		if (x.drawn_at) return fail(400, { error: 'Names are already drawn. Reopen it first.' });
+		const form = await request.formData();
+		const a = String(form.get('a') ?? '');
+		const b = String(form.get('b') ?? '');
+		if (!a || !b || a === b) return fail(400, { error: 'Pick two different people.' });
+		const { results } = await locals.db.prepare('SELECT user_id FROM exchange_members WHERE exchange_id = ? AND user_id IN (?, ?)').bind(x.id, a, b).all();
+		if (results.length !== 2) return fail(404, { error: 'They’re not both in this Secret Santa.' });
+		await locals.db.batch([
+			locals.db.prepare('UPDATE exchange_members SET partner_id = NULL WHERE exchange_id = ? AND (partner_id IN (?, ?) OR user_id IN (?, ?))').bind(x.id, a, b, a, b),
+			locals.db.prepare('UPDATE exchange_members SET partner_id = ? WHERE exchange_id = ? AND user_id = ?').bind(b, x.id, a),
+			locals.db.prepare('UPDATE exchange_members SET partner_id = ? WHERE exchange_id = ? AND user_id = ?').bind(a, x.id, b)
+		]);
+		return { paired: true };
+	},
+	unpair: async ({ request, locals, params }) => {
+		const x = await organiser(locals, params.id);
+		if (x.drawn_at) return fail(400, { error: 'Names are already drawn. Reopen it first.' });
+		const who = String((await request.formData()).get('user') ?? '');
+		await locals.db.prepare('UPDATE exchange_members SET partner_id = NULL WHERE exchange_id = ? AND (user_id = ? OR partner_id = ?)').bind(x.id, who, who).run();
+		return { unpaired: true };
 	},
 	/** You've opened your slip (so the organiser knows you've seen who you've got). */
 	seen: async ({ locals, params }) => {

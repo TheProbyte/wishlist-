@@ -26,16 +26,25 @@ export async function circleMates(db: D1Database, userId: string): Promise<Mate[
 	return results;
 }
 
-/** May `viewer` see `target`'s lists? Yes for themselves, circle mates, and their Secret Santa match. */
+/**
+ * May `viewer` see `target`'s lists? Yes for themselves, circle mates, and their Secret Santa
+ * match (in a couples Secret Santa, both of the couple they have).
+ */
 export async function canView(db: D1Database, viewerId: string, targetId: string): Promise<boolean> {
 	if (viewerId === targetId) return true;
 	const row = await db
 		.prepare(
 			`SELECT 1 FROM circle_members a JOIN circle_members b ON b.circle_id = a.circle_id
-			 WHERE a.user_id = ? AND b.user_id = ?
-			 UNION SELECT 1 FROM exchange_members WHERE user_id = ? AND recipient_id = ? LIMIT 1`
+			 WHERE a.user_id = ?1 AND b.user_id = ?2
+			 UNION SELECT 1 FROM exchange_members WHERE user_id = ?1 AND recipient_id = ?2
+			 UNION SELECT 1 FROM exchange_members me
+			   JOIN exchanges e ON e.id = me.exchange_id AND e.couples = 1
+			   JOIN exchange_members r ON r.exchange_id = me.exchange_id AND r.user_id = me.recipient_id AND r.partner_id = ?2
+			   JOIN exchange_members p ON p.exchange_id = me.exchange_id AND p.user_id = ?2 AND p.partner_id = r.user_id
+			 WHERE me.user_id = ?1
+			 LIMIT 1`
 		)
-		.bind(viewerId, targetId, viewerId, targetId)
+		.bind(viewerId, targetId)
 		.first();
 	return !!row;
 }

@@ -78,3 +78,37 @@ test('Secret Santa: people kept apart never draw each other', async () => {
 	// Three people where two are kept apart from the third: nobody can give to the third.
 	assert.equal(drawNames(['a', 'b', 'c'], Math.random, [['a', 'c'], ['b', 'c']]), null);
 });
+
+test('Secret Santa in couples: each couple draws another couple, never themselves', async () => {
+	const { unitsOf, drawUnits } = await import('../src/lib/server/santa.ts');
+	const members = [
+		{ user_id: 'kade', partner_id: 'kel' }, { user_id: 'kel', partner_id: 'kade' },
+		{ user_id: 'cam', partner_id: 'rosie' }, { user_id: 'rosie', partner_id: 'cam' },
+		{ user_id: 'jar', partner_id: 'em' }, { user_id: 'em', partner_id: 'jar' },
+		{ user_id: 'sam', partner_id: 'liv' }, { user_id: 'liv', partner_id: 'sam' }
+	];
+	const units = unitsOf(members, true);
+	assert.equal(units.length, 4, 'four couples');
+	const coupleOf = (id: string) => units.find((u) => u.includes(id))!;
+	for (let trial = 0; trial < 200; trial++) {
+		const out = drawUnits(units)!;
+		assert.equal(out.size, 8);
+		for (const u of units) {
+			// Both partners have the same couple, and it isn't their own.
+			assert.equal(out.get(u[0]), out.get(u[1]));
+			assert.ok(!u.includes(out.get(u[0])!), `${u.join('+')} drew themselves`);
+		}
+		// Every couple is given to exactly once.
+		assert.equal(new Set(units.map((u) => coupleOf(out.get(u[0])!)[0])).size, 4);
+	}
+	// Not paired both ways, or a partner who left: on their own.
+	assert.deepEqual(unitsOf([{ user_id: 'a', partner_id: 'b' }, { user_id: 'b', partner_id: null }, { user_id: 'c', partner_id: 'gone' }], true), [['a'], ['b'], ['c']]);
+	// Couples mode off: everyone on their own.
+	assert.equal(unitsOf(members, false).length, 8);
+	// Kept apart across couples: those couples never draw each other.
+	for (let trial = 0; trial < 100; trial++) {
+		const out = drawUnits(units, Math.random, [['kade', 'rosie']])!;
+		assert.notEqual(coupleOf(out.get('kade')!)[0], 'cam');
+		assert.notEqual(coupleOf(out.get('cam')!)[0], 'kade');
+	}
+});

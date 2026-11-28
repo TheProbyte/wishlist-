@@ -3,9 +3,9 @@ import type { Actions, PageServerLoad } from './$types';
 
 async function exchangeByToken(db: D1Database, token: string) {
 	const x = await db
-		.prepare('SELECT e.id, e.name, e.drawn_at, e.budget_cents, e.currency, e.exchange_date, u.name AS organiser FROM exchanges e JOIN users u ON u.id = e.owner_id WHERE e.invite_token = ?')
+		.prepare('SELECT e.id, e.name, e.drawn_at, e.budget_cents, e.currency, e.exchange_date, e.couples, u.name AS organiser FROM exchanges e JOIN users u ON u.id = e.owner_id WHERE e.invite_token = ?')
 		.bind(token)
-		.first<{ id: string; name: string; drawn_at: number | null; budget_cents: number | null; currency: string; exchange_date: string | null; organiser: string }>();
+		.first<{ id: string; name: string; drawn_at: number | null; budget_cents: number | null; currency: string; exchange_date: string | null; couples: number; organiser: string }>();
 	if (!x) error(404, 'That invite link doesn’t work any more.');
 	return x;
 }

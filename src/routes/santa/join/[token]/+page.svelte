@@ -17,7 +17,8 @@
 			<p class="text-sm font-bold text-rust-300">{data.exchange.organiser.split(' ')[0]} invited you to a Secret Santa</p>
 			<h1 class="display mt-1 text-[34px] leading-tight">{data.exchange.name}</h1>
 			<div class="mt-3 flex flex-wrap justify-center gap-2">
-				{#if data.exchange.budget_cents}<GiftTag tone="mustard">{formatPrice(data.exchange.budget_cents, data.exchange.currency)} budget</GiftTag>{/if}
+				{#if data.exchange.couples}<GiftTag tone="teal">Couples give to couples</GiftTag>{/if}
+				{#if data.exchange.budget_cents}<GiftTag tone="mustard">{formatPrice(data.exchange.budget_cents, data.exchange.currency)} {data.exchange.couples ? 'per couple' : 'budget'}</GiftTag>{/if}
 				{#if data.exchange.exchange_date}<GiftTag>{formatDate(data.exchange.exchange_date)}</GiftTag>{/if}
 			</div>
 			<div class="mt-4 flex justify-center -space-x-2">

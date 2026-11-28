@@ -23,8 +23,14 @@ type ListRef = Pick<List, 'id' | 'kind' | 'owner_id' | 'kid_id'>;
 // keeps big lists light to send.
 const trimmed = <T extends { description: string | null }>(i: T): T => (i.description && i.description.length > 600 ? { ...i, description: `${i.description.slice(0, 597).trimEnd()}…` } : i);
 
-const NONE = { claimed: 0, mine: 0, myNote: null, chipped: 0, chippers: 0, myChip: 0 };
-type ClaimRow = { item_id: string; claimed: number; mine: number; note: string | null };
+const NONE = { claimed: 0, mine: 0, ours: 0, oursBy: null, myNote: null, chipped: 0, chippers: 0, myChip: 0 };
+type ClaimRow = { item_id: string; claimed: number; mine: number; note: string | null; ours: number; ours_by: string | null };
+
+/** Who you're giving with in a couples Secret Santa: their claims are "you two" to you. */
+const SANTA_PARTNERS = `SELECT m.partner_id FROM exchange_members m
+	JOIN exchanges e ON e.id = m.exchange_id AND e.couples = 1
+	JOIN exchange_members p ON p.exchange_id = m.exchange_id AND p.user_id = m.partner_id AND p.partner_id = m.user_id
+	WHERE m.user_id = ?`;
 type ChipRow = { item_id: string; chipped: number; chippers: number; myChip: number; note: string | null };
 
 /** Claims and chip-ins on the gifts in `where` (a condition on items `i`), totalled per gift. */
@@ -35,10 +41,12 @@ function givingQueries(db: D1Database, where: string, binds: unknown[], giver: {
 			.prepare(
 				`SELECT c.item_id, SUM(c.quantity) AS claimed,
 				        SUM(CASE WHEN (c.giver_token != '' AND c.giver_token = ?) OR (c.giver_user_id IS NOT NULL AND c.giver_user_id = ?) THEN c.quantity ELSE 0 END) AS mine,
-				        MAX(CASE WHEN (c.giver_token != '' AND c.giver_token = ?) OR (c.giver_user_id IS NOT NULL AND c.giver_user_id = ?) THEN c.note END) AS note
+				        MAX(CASE WHEN (c.giver_token != '' AND c.giver_token = ?) OR (c.giver_user_id IS NOT NULL AND c.giver_user_id = ?) THEN c.note END) AS note,
+				        SUM(CASE WHEN c.giver_user_id IN (${SANTA_PARTNERS}) THEN c.quantity ELSE 0 END) AS ours,
+				        MAX(CASE WHEN c.giver_user_id IN (${SANTA_PARTNERS}) THEN c.giver_name END) AS ours_by
 				 FROM claims c JOIN items i ON i.id = c.item_id WHERE ${where} GROUP BY c.item_id`
 			)
-			.bind(...me, ...me, ...binds),
+			.bind(...me, ...me, giver.userId ?? '', giver.userId ?? '', ...binds),
 		db
 			.prepare(
 				`SELECT k.item_id, SUM(k.amount_cents) AS chipped, COUNT(*) AS chippers,
@@ -57,7 +65,7 @@ function withGiving(items: Item[], claims: ClaimRow[], chips: ChipRow[]): GiverI
 	return items.map((i) => {
 		const c = byItem.get(i.id);
 		const k = chipBy.get(i.id);
-		return { ...i, claimed: c?.claimed ?? 0, mine: c?.mine ?? 0, myNote: c?.note ?? k?.note ?? null, chipped: k?.chipped ?? 0, chippers: k?.chippers ?? 0, myChip: k?.myChip ?? 0 };
+		return { ...i, claimed: c?.claimed ?? 0, mine: c?.mine ?? 0, ours: c?.ours ?? 0, oursBy: c?.ours_by ?? null, myNote: c?.note ?? k?.note ?? null, chipped: k?.chipped ?? 0, chippers: k?.chippers ?? 0, myChip: k?.myChip ?? 0 };
 	});
 }
 

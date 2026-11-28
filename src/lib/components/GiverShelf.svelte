@@ -174,13 +174,13 @@
 	const groupBy = $derived(order.sort === 'store' ? (i: GiverItem) => storeLabel(storeKey(i)) : null);
 	const savedSizes = $derived(SIZE_FIELDS.filter((f) => sizes[f.key]?.trim()));
 	const covered = (i: GiverItem) => i.price_cents != null && i.chipped > 0 && i.chipped >= i.price_cents;
-	const takenByOthers = (i: GiverItem) => (i.claimed >= i.quantity || covered(i)) && i.mine === 0 && i.myChip === 0;
+	const takenByOthers = (i: GiverItem) => (i.claimed >= i.quantity || covered(i)) && i.mine === 0 && i.myChip === 0 && i.ours === 0;
 	const takenCount = $derived(items.filter(takenByOthers).length);
 	// Everything spoken for (yours too), for the count at the top.
 	const spokenFor = $derived(items.filter((i) => i.claimed >= i.quantity || covered(i)).length);
 	// Most wanted: their top three still to give (or yours), big in a row above the rest, when
 	// nothing's filtered and the list is long enough for it to help.
-	const lane = $derived(category === 'all' && price === 'any' && store === null && order.sort === 'rank' && items.length >= 6 ? items.filter((i) => !takenByOthers(i) && (preview || (i.mine === 0 && i.myChip === 0))).slice(0, 3) : []);
+	const lane = $derived(category === 'all' && price === 'any' && store === null && order.sort === 'rank' && items.length >= 6 ? items.filter((i) => !takenByOthers(i) && (preview || (i.mine === 0 && i.myChip === 0 && i.ours === 0))).slice(0, 3) : []);
 	const rest = $derived(lane.length ? shown.filter((i) => !lane.includes(i)) : shown);
 </script>
 

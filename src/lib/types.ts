@@ -114,6 +114,9 @@ export interface ImportResult {
 export type GiverItem = Item & {
 	claimed: number;
 	mine: number;
+	/** Claimed by who you're giving with in a couples Secret Santa ("you two"), and their name. */
+	ours: number;
+	oursBy: string | null;
 	/** Your own note on it (only you see it). */
 	myNote: string | null;
 	/** Chipping in: how much is covered, by how many, and your part. */

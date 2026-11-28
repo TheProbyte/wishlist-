@@ -29,15 +29,56 @@ export function drawNames<T>(people: T[], random: () => number = Math.random, ap
 	return null;
 }
 
+/**
+ * Who draws as one: in couples mode each couple (two members who've been paired) is one unit,
+ * and anyone not paired is a unit on their own. Otherwise everyone is.
+ */
+export function unitsOf(members: { user_id: string; partner_id: string | null }[], couples: boolean): string[][] {
+	if (!couples) return members.map((m) => [m.user_id]);
+	const ids = new Set(members.map((m) => m.user_id));
+	const partnerOf = new Map(members.map((m) => [m.user_id, m.partner_id]));
+	const done = new Set<string>();
+	const units: string[][] = [];
+	for (const m of members) {
+		if (done.has(m.user_id)) continue;
+		const p = m.partner_id;
+		// A couple only when it's mutual and both are still in.
+		const pair = p && ids.has(p) && partnerOf.get(p) === m.user_id && !done.has(p) ? [m.user_id, p] : [m.user_id];
+		for (const id of pair) done.add(id);
+		units.push(pair);
+	}
+	return units;
+}
+
+/**
+ * Draw by units (couples, or people on their own): each unit gives to one other unit. Returns
+ * each person's recipient as the first member of the unit they give to (their partner, if any,
+ * comes with them), or null if it can't be done. People kept apart keep their units apart.
+ */
+export function drawUnits(units: string[][], random: () => number = Math.random, apart: [string, string][] = []): Map<string, string> | null {
+	const lead = new Map<string, string>();
+	for (const u of units) for (const id of u) lead.set(id, u[0]);
+	const leads = units.map((u) => u[0]);
+	const apartLeads = apart
+		.map(([a, b]) => [lead.get(a), lead.get(b)] as const)
+		.filter((p): p is readonly [string, string] => !!p[0] && !!p[1] && p[0] !== p[1])
+		.map(([a, b]) => [a, b] as [string, string]);
+	const pairs = drawNames(leads, random, apartLeads);
+	if (!pairs) return null;
+	const out = new Map<string, string>();
+	for (const u of units) for (const id of u) out.set(id, pairs.get(u[0])!);
+	return out;
+}
+
 export async function exchangeFor(db: D1Database, id: string, userId: string) {
 	return db
 		.prepare(
-			`SELECT e.*, me.recipient_id FROM exchanges e JOIN exchange_members me ON me.exchange_id = e.id
+			`SELECT e.*, me.recipient_id, me.partner_id FROM exchanges e JOIN exchange_members me ON me.exchange_id = e.id
 			 WHERE e.id = ? AND me.user_id = ?`
 		)
 		.bind(id, userId)
 		.first<{
 			id: string; name: string; owner_id: string; budget_cents: number | null; currency: string; exchange_date: string | null;
-			invite_token: string; drawn_at: number | null; recipient_id: string | null;
+			invite_token: string; drawn_at: number | null; recipient_id: string | null; couples: number; partner_id: string | null;
 		}>();
 }

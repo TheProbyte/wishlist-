@@ -42,7 +42,9 @@
 	/* Taken: someone's getting it, or the chip-ins cover the price. Yours (either way) isn't "taken". */
 	const SPLIT_FROM = 6000;
 	const covered = (i: GiverItem) => i.price_cents != null && i.chipped > 0 && i.chipped >= i.price_cents;
-	const isTaken = (i: GiverItem) => (i.claimed >= i.quantity || covered(i)) && i.mine === 0 && i.myChip === 0;
+	const isTaken = (i: GiverItem) => (i.claimed >= i.quantity || covered(i)) && i.mine === 0 && i.myChip === 0 && i.ours === 0;
+	// Who you're giving with (a couples Secret Santa) got it: it's yours together.
+	const ourGiver = (i: GiverItem) => i.oursBy?.split(' ')[0] || 'Your partner';
 	const splittable = (i: GiverItem) => i.price_cents != null && i.price_cents >= SPLIT_FROM && i.quantity === 1 && i.claimed === 0;
 	const left = (i: GiverItem) => Math.max(0, (i.price_cents ?? 0) - i.chipped);
 
@@ -79,7 +81,7 @@
 	// The server builds the first cards; the rest are added as soon as the page is up.
 	const built = progressive();
 	// Yours first, then what's still free to pick, then the taken ones (folded away).
-	const isMine = (i: GiverItem) => !preview && (i.mine > 0 || i.myChip > 0);
+	const isMine = (i: GiverItem) => !preview && (i.mine > 0 || i.myChip > 0 || i.ours > 0);
 	const mine = $derived(items.filter(isMine));
 	const open = $derived(built.cap(items.filter((i) => !isMine(i) && !isTaken(i))));
 	const taken = $derived(items.filter((i) => !isMine(i) && isTaken(i)));
@@ -182,7 +184,7 @@
 						<span class="line-clamp-1 font-bold">{item.title}</span>
 						<span class="mt-0.5 flex items-center justify-between gap-2 text-sm">
 							<span class="font-bold text-mustard-400 tabular-nums">{formatPrice(item.price_cents, item.currency) || '—'}</span>
-							{#if item.mine > 0 || item.myChip > 0}<span class="text-xs font-bold text-teal-300">Yours</span>{:else if isTaken(item)}<span class="text-xs font-bold text-fg-faint">Taken</span>{/if}
+							{#if item.mine > 0 || item.myChip > 0 || item.ours > 0}<span class="text-xs font-bold text-teal-300">Yours</span>{:else if isTaken(item)}<span class="text-xs font-bold text-fg-faint">Taken</span>{/if}
 						</span>
 					</span>
 				</button>
@@ -197,8 +199,8 @@
 		<article class="gift-hover card rise relative flex flex-col transition {taken ? 'opacity-50' : ''}" style="--i: {i}">
 			<button type="button" class="relative block p-1.5 pb-0 text-left sm:p-2 sm:pb-0" aria-label="More about {item.title}" onclick={() => openDetail(item.id)}>
 				<ProductImage src={item.image_url} alt={item.title} size={280} icon={catIcon(item.category_id)} seed={item.id} class="aspect-square w-full rounded-[12px]" />
-				{#if item.mine > 0}
-					<!-- Yours: wrapped in a teal ribbon. -->
+				{#if item.mine > 0 || item.ours > 0}
+					<!-- Yours (or you two's): wrapped in a teal ribbon. -->
 					<div class="pointer-events-none absolute inset-x-2 top-2 bottom-0 overflow-hidden rounded-[12px]" aria-hidden="true">
 						<div class="absolute inset-x-0 top-[46%] h-4 bg-teal-500 {fresh ? 'ribbon-x' : ''}" style={fresh ? 'animation-delay: 620ms' : ''}></div>
 						<div class="absolute inset-y-0 left-[62%] w-4 bg-teal-500 {fresh ? 'ribbon-y' : ''}" style={fresh ? 'animation-delay: 800ms' : ''}></div>
@@ -210,6 +212,8 @@
 			</button>
 			{#if item.mine > 0}
 				<Sticker tone="teal" tilt={-5} class="absolute top-3.5 left-3.5 {fresh ? 'stamp' : ''}">You’re getting this</Sticker>
+			{:else if item.ours > 0}
+				<Sticker tone="teal" tilt={-5} class="absolute top-3.5 left-3.5">You two are getting this</Sticker>
 			{:else if taken}
 				<Sticker tone="cocoa" tilt={-5} class="absolute top-3.5 left-3.5">Taken</Sticker>
 			{/if}
@@ -254,6 +258,8 @@
 							<input type="hidden" name="id" value={item.id} />
 							<button class="btn-ghost w-full text-sm">Your {formatPrice(item.myChip, item.currency)} · Undo</button>
 						</form>
+					{:else if item.ours > 0}
+						<p class="flex min-h-10 items-center justify-center text-center text-xs font-bold text-teal-300">{ourGiver(item)} got this for you two</p>
 					{:else if !taken && item.chipped > 0}
 						<button class="btn-teal w-full text-sm" onclick={() => chipIn(item.id)}>Chip in</button>
 					{:else if !taken}
@@ -269,7 +275,7 @@
      ones already taken folded away at the bottom. -->
 {#if mine.length}
 	<section class="mb-6" aria-label="You’re getting">
-		<h2 class="mb-2.5 flex items-center gap-2 text-sm font-bold text-teal-300"><Icon name="gift" size={15} />You’re getting {mine.length === 1 ? 'this' : `these ${mine.length}`}</h2>
+		<h2 class="mb-2.5 flex items-center gap-2 text-sm font-bold text-teal-300"><Icon name="gift" size={15} />{mine.some((i) => i.ours > 0) ? 'You two are getting' : 'You’re getting'} {mine.length === 1 ? 'this' : `these ${mine.length}`}</h2>
 		<div class="grid grid-cols-2 gap-2.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
 			{#each mine as item, i (item.id)}<div class="grid" in:fly|global={{ y: -20, duration: dur(260) }}>{@render giftCard(item, i)}</div>{/each}
 		</div>
@@ -324,7 +330,7 @@
 			<div class="relative">
 				<ProductImage src={detail.image_url} alt={detail.title} size={640} icon={catIcon(detail.category_id)} seed={detail.id} class="aspect-[4/3] w-full rounded-[18px]" />
 				<div class="absolute top-3 left-3 flex flex-wrap gap-1.5">
-					{#if detail.mine > 0}<Sticker tone="teal" tilt={-4}>You’re getting this</Sticker>{:else if taken}<Sticker tone="cocoa" tilt={-4}>Taken</Sticker>{/if}
+					{#if detail.mine > 0}<Sticker tone="teal" tilt={-4}>You’re getting this</Sticker>{:else if detail.ours > 0}<Sticker tone="teal" tilt={-4}>You two are getting this</Sticker>{:else if taken}<Sticker tone="cocoa" tilt={-4}>Taken</Sticker>{/if}
 					{#if detail.availability === 'out_of_stock'}<Sticker tone="rust" tilt={3}>Sold out</Sticker>{:else if hasPriceDrop(detail)}<Sticker tone="mustard" tilt={3}>Price drop</Sticker>{/if}
 				</div>
 			</div>
@@ -399,6 +405,8 @@
 					<input type="hidden" name="id" value={detail.id} />
 					<button class="btn-ghost w-full">You’re putting in {formatPrice(detail.myChip, detail.currency)} · Undo</button>
 				</form>
+			{:else if detail.ours > 0}
+				<p class="text-center text-sm font-bold text-teal-300">{ourGiver(detail)} got this for you two. Only {ourGiver(detail)} can undo it.</p>
 			{:else if taken}
 				<p class="text-center text-sm font-bold text-fg-muted">{covered(detail) ? 'It’s all covered by people chipping in.' : 'Someone’s already getting this one.'}</p>
 			{:else if detail.chipped > 0}

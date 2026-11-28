@@ -12,6 +12,9 @@
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
+	// Who you're giving to: one person, or a couple ("Cameron & Rosie").
+	const recipients = $derived(data.recipients);
+	const recipientNames = $derived(recipients.length > 1 ? recipients.map((r) => r.name.split(' ')[0]).join(' & ') : (recipients[0]?.name ?? ''));
 	let confirmDelete = $state(false);
 
 	const invite = $derived(`${page.url.origin}/santa/join/${data.exchange.invite_token}`);
@@ -53,6 +56,29 @@
 	function pick(id: string) {
 		picking = picking.includes(id) ? picking.filter((x) => x !== id) : [...picking, id].slice(-2);
 	}
+	/* Couples: who's together, shown as one, and pairing people up (tap two, then pair them). */
+	const firstName = (id: string) => nameOf(id);
+	// Everyone, with couples together: [person, partner?].
+	const together = $derived.by(() => {
+		const seen = new Set<string>();
+		const out: (typeof data.members)[number][][] = [];
+		for (const m of data.members) {
+			if (seen.has(m.id)) continue;
+			const p = m.partner ? data.members.find((o) => o.id === m.partner) : undefined;
+			seen.add(m.id);
+			if (p) seen.add(p.id);
+			out.push(p ? [m, p] : [m]);
+		}
+		return out;
+	});
+	const pairs = $derived(together.filter((g) => g.length === 2));
+	const singles = $derived(together.filter((g) => g.length === 1).map((g) => g[0]));
+	let pairing = $state<string[]>([]);
+	function pickPartner(id: string) {
+		pairing = pairing.includes(id) ? pairing.filter((x) => x !== id) : [...pairing, id].slice(-2);
+	}
+	const unitWord = $derived(data.exchange.couples ? 'couples' : 'people');
+
 	// Drawing names: the hat gets a good shake while the server pairs everyone up.
 	let drawing = $state(false);
 	let confirmRedraw = $state(false);
@@ -66,12 +92,13 @@
 	<p class="text-sm font-bold text-rust-300">Secret Santa</p>
 	<h1 class="display text-[38px] leading-tight">{data.exchange.name}</h1>
 	<div class="mt-3 flex flex-wrap gap-2">
-		{#if data.exchange.budget_cents}<GiftTag tone="mustard">{formatPrice(data.exchange.budget_cents, data.exchange.currency)} budget</GiftTag>{/if}
+		{#if data.exchange.couples}<GiftTag tone="teal">Couples give to couples</GiftTag>{/if}
+		{#if data.exchange.budget_cents}<GiftTag tone="mustard">{formatPrice(data.exchange.budget_cents, data.exchange.currency)} {data.exchange.couples ? 'per couple' : 'budget'}</GiftTag>{/if}
 		{#if data.exchange.exchange_date}<GiftTag>{formatDate(data.exchange.exchange_date)} · {countdownLabel(data.exchange.exchange_date)}</GiftTag>{/if}
 	</div>
 </section>
 
-{#if data.exchange.drawn && data.recipient}
+{#if data.exchange.drawn && recipients.length}
 	<!-- Your match: a folded slip in the hat. -->
 	<div class="card relative mb-8 overflow-hidden px-6 pt-6 pb-7 text-center">
 		<Confetti {fire} />
@@ -91,19 +118,28 @@
 			<div class="slip-unfold mx-auto max-w-xs rounded-[10px] border-[3px] border-cocoa-950 bg-cream px-6 pt-5 pb-6 text-cocoa-950 shadow-[0_4px_0_0_var(--color-edge)] {theatre ? 'theatre' : ''}">
 				<!-- the fold line across the middle of the paper -->
 				<div class="relative">
-					<p class="text-xs font-bold tracking-widest text-rust-500 uppercase">You’re Secret Santa for</p>
-					<div class="stamp mx-auto mt-3 w-fit {theatre ? 'stamp-late' : ''}"><Avatar name={data.recipient.name} src={data.recipient.avatar_url} sticker={data.recipient.sticker} size={84} /></div>
-					<h2 class="display relative mx-auto mt-2 w-fit text-[32px] leading-tight {theatre ? 'write-on' : ''}">{data.recipient.name}</h2>
+					<p class="text-xs font-bold tracking-widest text-rust-500 uppercase">{data.partner ? 'You two are Secret Santa for' : 'You’re Secret Santa for'}</p>
+					<div class="stamp mx-auto mt-3 flex w-fit {theatre ? 'stamp-late' : ''}">
+						{#each recipients as r, k (r.id)}<span class="rounded-full {k ? '-ml-4 ring-4 ring-cream' : ''}"><Avatar name={r.name} src={r.avatar_url} sticker={r.sticker} size={recipients.length > 1 ? 72 : 84} /></span>{/each}
+					</div>
+					<h2 class="display relative mx-auto mt-2 w-fit text-[32px] leading-tight {theatre ? 'write-on' : ''}">{recipientNames}</h2>
 					{#if theatre}
 						<!-- A pen stroke under the name, drawn once it's written. -->
 						<svg class="mx-auto -mt-1 block h-3 w-40" viewBox="0 0 160 12" aria-hidden="true"><path class="pen-line" d="M4 8 C 40 2, 80 11, 156 4" fill="none" stroke="var(--color-rust-500)" stroke-width="3" stroke-linecap="round" /></svg>
 					{/if}
 					<div class="my-3 border-t-2 border-dashed border-cocoa-950/25"></div>
-					<p class="text-sm text-cocoa-700">Shh! Only you can see this.</p>
+					<p class="text-sm text-cocoa-700">{data.partner ? `Shh! Only you and ${data.partner.name.split(' ')[0]} can see this.` : 'Shh! Only you can see this.'}</p>
 				</div>
 			</div>
 			<div class="mt-5 flex flex-wrap justify-center gap-2">
-				<a href="/people/{data.recipient.id}" class="btn-teal">See their wish list <Icon name="chevron-right" size={18} /></a>
+				{#if recipients.length > 1}
+					<!-- A couple: each of their wish lists (their kids' are on there too). -->
+					<div class="grid w-full gap-2 sm:w-auto sm:grid-cols-2">
+						{#each recipients as r (r.id)}<a href="/people/{r.id}" class="btn-teal justify-center">{r.name.split(' ')[0]}’s wish lists <Icon name="chevron-right" size={18} /></a>{/each}
+					</div>
+				{:else}
+					<a href="/people/{recipients[0].id}" class="btn-teal">See their wish list <Icon name="chevron-right" size={18} /></a>
+				{/if}
 				<button class="btn-quiet text-sm" onclick={() => (revealed = false)}>Fold it back</button>
 			</div>
 		{/if}
@@ -123,7 +159,7 @@
 			{#each data.members as m (m.id)}
 				<div class="flex items-center gap-3 px-3.5 py-2.5">
 					<Avatar name={m.name} src={m.avatar_url} sticker={m.sticker} size={34} />
-					<span class="min-w-0 flex-1 truncate font-bold">{m.id === data.me?.id ? 'You' : m.name}</span>
+					<span class="min-w-0 flex-1 truncate font-bold">{m.id === data.me?.id ? 'You' : m.name}{#if m.partner}<span class="font-normal text-fg-faint">{` & ${firstName(m.partner)}`}</span>{/if}</span>
 					{#if data.exchange.drawn}
 						<span class="pill shrink-0 {m.seen ? 'bg-teal-600/30 text-teal-300' : ''}">{#if m.seen}<Icon name="check" size={12} />Opened slip{:else}Not opened{/if}</span>
 					{/if}
@@ -139,18 +175,69 @@
 		</div>
 	{:else}
 		<div class="flex flex-wrap gap-2">
-			{#each data.members as m (m.id)}
-				<span class="chip pr-3 pl-1"><Avatar name={m.name} src={m.avatar_url} sticker={m.sticker} size={28} />{m.id === data.me?.id ? 'You' : m.name.split(' ')[0]}</span>
+			{#each together as g (g[0].id)}
+				<span class="chip pr-3 pl-1">
+					<span class="flex">{#each g as m, k (m.id)}<span class="rounded-full {k ? '-ml-2.5 ring-2 ring-cocoa-850' : ''}"><Avatar name={m.name} src={m.avatar_url} sticker={m.sticker} size={28} /></span>{/each}</span>
+					{g.map((m) => (m.id === data.me?.id ? 'You' : m.name.split(' ')[0])).join(' & ')}
+				</span>
 			{/each}
 		</div>
 	{/if}
 </section>
 
+{#if data.isOrganiser && !data.exchange.drawn}
+	<!-- Couples: each couple draws another couple and shares one slip. -->
+	<section class="card mb-8 p-5">
+		<div class="flex items-start gap-4">
+			<div class="min-w-0 flex-1">
+				<h2 class="font-bold">Couples give to couples</h2>
+				<p class="mt-1 text-sm text-fg-muted">Each couple draws another couple, and both of you see the same slip. The budget is per couple.</p>
+			</div>
+			<form method="POST" action="?/couples" use:enhance class="shrink-0">
+				<input type="hidden" name="on" value={data.exchange.couples ? '0' : '1'} />
+				<button class="relative h-8 w-14 rounded-full transition-colors duration-200 {data.exchange.couples ? 'bg-mustard-400' : 'bg-cocoa-700'}" role="switch" aria-checked={data.exchange.couples} aria-label="Couples give to couples">
+					<span class="absolute top-1 left-1 h-6 w-6 rounded-full bg-cream shadow-[0_2px_0_0_rgb(0_0_0/0.25)] transition-transform duration-200 ease-[var(--ease-spring)] {data.exchange.couples ? 'translate-x-6' : ''}"></span>
+				</button>
+			</form>
+		</div>
+		{#if data.exchange.couples}
+			{#if pairs.length}
+				<div class="mt-4 flex flex-wrap gap-1.5">
+					{#each pairs as [a, b] (a.id)}
+						<form method="POST" action="?/unpair" use:enhance class="inline-flex">
+							<input type="hidden" name="user" value={a.id} />
+							<button class="chip pr-2 pl-1 hover:text-fg" aria-label="Split up {nameOf(a.id)} and {nameOf(b.id)}">
+								<span class="flex"><Avatar name={a.name} src={a.avatar_url} sticker={a.sticker} size={26} /><span class="-ml-2 rounded-full ring-2 ring-cocoa-850"><Avatar name={b.name} src={b.avatar_url} sticker={b.sticker} size={26} /></span></span>
+								{nameOf(a.id)} &amp; {nameOf(b.id)}<Icon name="close" size={13} class="opacity-60" />
+							</button>
+						</form>
+					{/each}
+				</div>
+			{/if}
+			{#if singles.length}
+				<p class="mt-4 text-sm font-bold text-fg-muted">{pairs.length ? 'Who else is together? Tap two people.' : 'Who’s together? Tap two people, then pair them.'}</p>
+				<div class="mt-2 flex flex-wrap gap-1.5">
+					{#each singles as m (m.id)}
+						<button type="button" class="chip pr-3 pl-1 {pairing.includes(m.id) ? 'chip-on' : 'hover:text-fg'}" aria-pressed={pairing.includes(m.id)} onclick={() => pickPartner(m.id)}>
+							<Avatar name={m.name} src={m.avatar_url} sticker={m.sticker} size={26} />{m.id === data.me?.id ? 'You' : m.name.split(' ')[0]}
+						</button>
+					{/each}
+				</div>
+				<form method="POST" action="?/pair" use:enhance={() => async ({ update }) => { await update(); pairing = []; }} class="mt-3">
+					<input type="hidden" name="a" value={pairing[0] ?? ''} /><input type="hidden" name="b" value={pairing[1] ?? ''} />
+					<button class="btn-ghost text-sm" disabled={pairing.length !== 2}>{pairing.length === 2 ? `Pair ${nameOf(pairing[0])} and ${nameOf(pairing[1])}` : 'Pick two people'}</button>
+				</form>
+				{#if pairs.length}<p class="mt-2 text-xs text-fg-faint">Anyone not paired draws on their own.</p>{/if}
+			{/if}
+		{/if}
+	</section>
+{/if}
+
 {#if data.isOrganiser && !data.exchange.drawn && data.members.length >= 3}
 	<!-- Keep apart: couples, or last year's pairs. The draw never pairs them, either way round. -->
 	<section class="card mb-8 p-5">
 		<h2 class="font-bold">Keep apart</h2>
-		<p class="mt-1 text-sm text-fg-muted">Couples, or last year’s pairs: tap two people who shouldn’t draw each other.</p>
+		<p class="mt-1 text-sm text-fg-muted">{data.exchange.couples ? 'Last year’s pairs: tap someone from each of two couples who shouldn’t draw each other.' : 'Couples, or last year’s pairs: tap two people who shouldn’t draw each other.'}</p>
 		{#if data.apart.length}
 			<div class="mt-3 flex flex-wrap gap-1.5">
 				{#each data.apart as pr (pr.a + pr.b)}
@@ -203,9 +290,11 @@
 					};
 				}}
 			>
-				<button class="btn-primary w-full" disabled={data.members.length < 3 || drawing}><Icon name="shuffle" size={18} />Draw names</button>
+				<button class="btn-primary w-full" disabled={data.units < 3 || drawing}><Icon name="shuffle" size={18} />Draw names</button>
 			</form>
-			<p class="mt-2 text-center text-xs text-fg-faint">{data.members.length < 3 ? 'You need at least 3 people.' : 'Everyone gets one person, and nobody gets themselves. Not even you will see the pairs.'}</p>
+			<p class="mt-2 text-center text-xs text-fg-faint">
+				{#if data.units < 3}You need at least 3 {unitWord}.{:else if data.exchange.couples}Each couple gets another couple, and nobody gets themselves. Not even you will see who has whom.{:else}Everyone gets one person, and nobody gets themselves. Not even you will see the pairs.{/if}
+			</p>
 		{:else}
 			<form method="POST" action="?/reopen" use:enhance class="text-center">
 				{#if confirmRedraw}
@@ -250,7 +339,7 @@
 				{/each}
 			</div>
 			<p class="display mt-4 text-2xl">Shaking the hat…</p>
-			<p class="mt-1 text-sm text-fg-muted">Everyone gets one person. Nobody gets themselves.</p>
+			<p class="mt-1 text-sm text-fg-muted">{data.exchange.couples ? 'Every couple gets another couple.' : 'Everyone gets one person. Nobody gets themselves.'}</p>
 		</div>
 	</div>
 {/if}
