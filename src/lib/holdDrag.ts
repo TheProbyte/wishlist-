@@ -8,6 +8,8 @@ import { prefersReducedMotion } from './motion.ts';
  * - Drag it while lifted to move it into a new place; `onover` fires as you pass other gifts,
  *   and `ondrop` when you let go. The page scrolls when you drag near the top or bottom.
  * - Let go without dragging and `onhold` fires instead (the page uses it to start selecting).
+ * - Drag it where it can't be moved (the list isn't in its own order) and `onblocked` fires as
+ *   it starts to move, so the page can put it in order (or say why not); it never selects.
  *
  * Moving your finger before the card lifts is an ordinary scroll or swipe, untouched.
  * Each card needs `data-gift={id}` so the drag can tell what's under the finger.
@@ -21,6 +23,10 @@ export type HoldDragOptions = {
 	onhold?: (id: string) => void;
 	onover?: (dragId: string, overId: string) => void;
 	ondrop?: (dragId: string) => void;
+	/** It's being dragged but can't be moved here: once per drag, when it starts to move. */
+	onblocked?: (dragId: string) => void;
+	/** Let go of a drag that couldn't move anything. */
+	onblockeddrop?: (dragId: string) => void;
 };
 
 const HOLD_MS = 380;
@@ -40,6 +46,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 	let origin = { left: 0, top: 0 };
 	let scrollFrame = 0;
 	let lastOver: string | undefined;
+	let blockedSent = false;
 
 	function down(e: TouchEvent) {
 		if (!o.enabled || e.touches.length !== 1) return cancel();
@@ -52,6 +59,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 		timer = undefined;
 		lifted = true;
 		moved = false;
+		blockedSent = false;
 		lastOver = o.id;
 		navigator.vibrate?.(8);
 		const r = node.getBoundingClientRect();
@@ -97,8 +105,20 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 		x = t.clientX;
 		y = t.clientY;
 		if (Math.hypot(x - startX, y - startY) > SLOP) moved = true;
-		if (!o.draggable) return;
+		follow();
+	}
+
+	/** The copy always follows the finger; it only moves gifts aside where moving is allowed. */
+	function follow() {
 		place();
+		if (!o.draggable) {
+			// Once per drag: the page may put the list in its own order, which makes this draggable.
+			if (moved && !blockedSent) {
+				blockedSent = true;
+				o.onblocked?.(o.id);
+			}
+			return;
+		}
 		hitTest();
 		if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
 	}
@@ -140,6 +160,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 		if (timer) return cancel();
 		if (!lifted) return;
 		const wasMoved = moved && o.draggable;
+		const wasBlocked = moved && !o.draggable;
 		// A click follows letting go; it shouldn't also open the gift.
 		const swallow = (e: Event) => {
 			e.stopPropagation();
@@ -149,6 +170,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 		setTimeout(() => removeEventListener('click', swallow, { capture: true }), 450);
 		settle();
 		if (wasMoved) o.ondrop?.(o.id);
+		else if (wasBlocked) o.onblockeddrop?.(o.id);
 		else o.onhold?.(o.id);
 	}
 
@@ -192,7 +214,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 	/* ---- With a mouse: no hold needed; pull a card a few pixels and it lifts. */
 	let mouseArmed = false;
 	function mousedown(e: MouseEvent) {
-		if (e.button !== 0 || !o.enabled || !o.draggable || lifted) return;
+		if (e.button !== 0 || !o.enabled || lifted) return;
 		if ((e.target as HTMLElement).closest('input, textarea, select, [role="radio"]')) return;
 		mouseArmed = true;
 		startX = x = e.clientX;
@@ -210,9 +232,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 			moved = true;
 		}
 		e.preventDefault();
-		place();
-		hitTest();
-		if (!scrollFrame) scrollFrame = requestAnimationFrame(autoScroll);
+		follow();
 	}
 	function mouseup() {
 		mouseArmed = false;
@@ -221,7 +241,7 @@ export const holdDrag: Action<HTMLElement, HoldDragOptions> = (node, initial) =>
 	}
 	// The browser's own drag and drop (of the photo or link) would fight this.
 	function nativeDrag(e: DragEvent) {
-		if (o.draggable) e.preventDefault();
+		if (o.enabled) e.preventDefault();
 	}
 
 	node.addEventListener('mousedown', mousedown);

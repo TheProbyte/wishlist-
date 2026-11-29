@@ -106,6 +106,12 @@
 		return list;
 	}
 	const rankable = (pageId: string) => sort === 'rank' && pageId === 'all';
+	/** Dragging a gift while the list is sorted another way: back to your own order, so it moves. */
+	function dragBlocked(pageId: string) {
+		if (pageId !== 'all' || sort === 'rank') return;
+		sort = 'rank';
+		note('Back to your own order (Most wanted), so it can move', 2600);
+	}
 	// Dragging to rank (touch: press and hold; mouse: just drag) is holdDrag, on each card.
 
 	/* ------------------------------------------------ cards coming and going */
@@ -825,7 +831,9 @@
 						draggable: rankable(pageId),
 						onhold: (id) => (reordering ? undefined : startSelecting(id)),
 						onover: moveOnto,
-						ondrop: saveOrder
+						ondrop: saveOrder,
+						onblocked: () => dragBlocked(pageId),
+						onblockeddrop: () => pageId !== 'all' && note('Gifts move on the All page, in your own order', 3000)
 					}}
 				>
 					{#if swipeable && layout === 'row'}
