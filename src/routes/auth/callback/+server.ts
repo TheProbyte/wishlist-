@@ -1,27 +1,30 @@
-import { error, redirect } from '@sveltejs/kit';
-import { SESSION_COOKIE, SESSION_DAYS, createSession, googleProfile, rememberOwner, upsertGoogleUser } from '#lib/server/auth.ts';
-import { GIVER_COOKIE } from '#lib/server/giving.ts';
+import { redirect } from '@sveltejs/kit';
+import { NEXT_COOKIE, STATE_COOKIE, finishSignIn, googleProfile, signInStarted, stateKey, upsertGoogleUser } from '#lib/server/auth.ts';
 import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ url, cookies, locals }) => {
-	const state = cookies.get('oauth_state');
-	const next = cookies.get('oauth_next') ?? '/';
-	cookies.delete('oauth_state', { path: '/auth' });
-	cookies.delete('oauth_next', { path: '/auth' });
-	if (url.searchParams.get('error')) redirect(303, '/login?cancelled=1');
+	const mine = cookies.get(STATE_COOKIE);
+	const next = cookies.get(NEXT_COOKIE) ?? '/';
+	const state = url.searchParams.get('state');
 	const code = url.searchParams.get('code');
-	if (!code || !state || state !== url.searchParams.get('state')) error(400, 'That sign-in link expired. Please try again.');
+	const secure = url.protocol === 'https:';
+	if (url.searchParams.get('error')) redirect(303, '/login?cancelled=1');
+	if (!code || !state) redirect(303, '/login?expired=1');
 
-	const profile = await googleProfile(url.origin, code);
-	const user = await upsertGoogleUser(locals.db, profile);
-	const token = await createSession(locals.db, user.id);
-	cookies.set(SESSION_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: url.protocol === 'https:', maxAge: SESSION_DAYS * 86400 });
-	// From now on this device keeps your surprises hidden, even after you sign out.
-	await rememberOwner(locals.db, cookies, user.id, url.protocol === 'https:');
+	// The usual way: Google brought you back to the browser you started in.
+	if (mine && mine === state) {
+		const user = await upsertGoogleUser(locals.db, await googleProfile(url.origin, code));
+		await locals.db.prepare('DELETE FROM auth_handoffs WHERE state = ?').bind(await stateKey(state)).run();
+		await finishSignIn(locals.db, cookies, user.id, secure);
+		redirect(303, next);
+	}
 
-	// Gifts claimed on share links before signing in become this account's claims.
-	const giver = cookies.get(GIVER_COOKIE);
-	if (giver) await locals.db.prepare('UPDATE claims SET giver_user_id = ? WHERE giver_token = ? AND giver_user_id IS NULL').bind(user.id, giver).run();
-
-	redirect(303, next);
+	// Google brought you back to a different browser (an installed app can open Google in the
+	// phone's browser). Finish with Google here and leave the sign-in waiting for the app that
+	// started it; this browser isn't signed in, so nobody can sign you in as them with a link.
+	const started = await signInStarted(locals.db, state);
+	if (!started || started.user_id) redirect(303, '/login?expired=1');
+	const user = await upsertGoogleUser(locals.db, await googleProfile(url.origin, code));
+	await locals.db.prepare('UPDATE auth_handoffs SET user_id = ? WHERE state = ? AND user_id IS NULL').bind(user.id, await stateKey(state)).run();
+	redirect(303, '/login?elsewhere=1');
 };

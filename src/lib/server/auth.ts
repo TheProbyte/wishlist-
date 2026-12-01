@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { ensureMaster, newId, newToken } from './db';
+import { GIVER_COOKIE } from './giving';
 import type { User } from '#lib/types.ts';
 import type { Cookies } from '@sveltejs/kit';
 
@@ -51,6 +52,73 @@ export async function userFromSession(db: D1Database, token: string) {
 	if (!row) return null;
 	const { theme, highlight, owner_mark, ...user } = row;
 	return { user: user as User, look: { theme, highlight }, ownerMark: owner_mark };
+}
+
+/* ---------------------------------------------------------------- signing in */
+
+export const STATE_COOKIE = 'oauth_state';
+export const NEXT_COOKIE = 'oauth_next';
+const SIGN_IN_MINUTES = 30;
+export const stateKey = (state: string) => sha256(`state:${state}`);
+
+/**
+ * Start signing in: a fresh state for Google, kept in this browser (a cookie) and, hashed, on
+ * the server. The server copy is what lets an installed app finish signing in when Google sends
+ * you back to a different browser (see pickUpSignIn).
+ */
+export async function startSignIn(db: D1Database, cookies: Cookies, next: string, secure: boolean): Promise<string> {
+	const state = newToken() + newToken();
+	await db.prepare('INSERT INTO auth_handoffs (state) VALUES (?)').bind(await stateKey(state)).run();
+	if (Math.random() < 0.1) await db.prepare('DELETE FROM auth_handoffs WHERE created_at < unixepoch() - 86400').run();
+	const opts = { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: SIGN_IN_MINUTES * 60 } as const;
+	cookies.set(STATE_COOKIE, state, opts);
+	cookies.set(NEXT_COOKIE, next, opts);
+	return state;
+}
+
+/** Signed in, in this browser: its session, its owner marker, and claims made before signing in. */
+export async function finishSignIn(db: D1Database, cookies: Cookies, userId: string, secure: boolean): Promise<string> {
+	const token = await createSession(db, userId);
+	cookies.set(SESSION_COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: SESSION_DAYS * 86400 });
+	// From now on this device keeps your surprises hidden, even after you sign out.
+	await rememberOwner(db, cookies, userId, secure);
+	// Gifts claimed on share links before signing in become this account's claims.
+	const giver = cookies.get(GIVER_COOKIE);
+	if (giver) await db.prepare('UPDATE claims SET giver_user_id = ? WHERE giver_token = ? AND giver_user_id IS NULL').bind(userId, giver).run();
+	for (const name of [STATE_COOKIE, NEXT_COOKIE]) {
+		cookies.delete(name, { path: '/' });
+		cookies.delete(name, { path: '/auth' });
+	}
+	return token;
+}
+
+/**
+ * Google sent you back to a different browser than the one you started in (an installed app can
+ * open Google in the phone's browser). That browser finished with Google and left the sign-in
+ * waiting; this browser, holding the state it started with, picks it up. Only the browser that
+ * started can, so nobody can sign you in as them by sending you a link.
+ */
+export async function pickUpSignIn(db: D1Database, cookies: Cookies, secure: boolean): Promise<string | null> {
+	const state = cookies.get(STATE_COOKIE);
+	if (!state) return null;
+	const key = await stateKey(state);
+	const row = await db
+		.prepare('SELECT user_id FROM auth_handoffs WHERE state = ? AND user_id IS NOT NULL AND created_at > unixepoch() - ?')
+		.bind(key, SIGN_IN_MINUTES * 60)
+		.first<{ user_id: string }>();
+	if (!row) return null;
+	// Once only.
+	const taken = await db.prepare('DELETE FROM auth_handoffs WHERE state = ? AND user_id = ?').bind(key, row.user_id).run();
+	if (!taken.meta.changes) return null;
+	return finishSignIn(db, cookies, row.user_id, secure);
+}
+
+/** The server's record of a sign-in started with this state, if it's still fresh. */
+export async function signInStarted(db: D1Database, state: string) {
+	return db
+		.prepare('SELECT user_id FROM auth_handoffs WHERE state = ? AND created_at > unixepoch() - ?')
+		.bind(await stateKey(state), SIGN_IN_MINUTES * 60)
+		.first<{ user_id: string | null }>();
 }
 
 export async function createSession(db: D1Database, userId: string): Promise<string> {

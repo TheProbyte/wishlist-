@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { error, json, redirect } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
-import { SESSION_COOKIE, authEnabled, localUser, ownerMarks, rememberOwner, userFromSession } from '#lib/server/auth.ts';
+import { SESSION_COOKIE, STATE_COOKIE, authEnabled, localUser, ownerMarks, pickUpSignIn, rememberOwner, userFromSession } from '#lib/server/auth.ts';
 import { ensureSchema } from '#lib/server/schema.ts';
 import { dailyReminders, later } from '#lib/server/push.ts';
 import { isHighlight, resolveTheme, themeBackground } from '#lib/themes.ts';
@@ -46,7 +46,12 @@ export const handle: Handle = async ({ event, resolve: kitResolve }) => {
 	}
 
 	const token = event.cookies.get(SESSION_COOKIE);
-	const session = token ? await userFromSession(db, token) : null;
+	let session = token ? await userFromSession(db, token) : null;
+	// A sign-in this browser started that finished in another one (Google opened elsewhere).
+	if (!session && event.cookies.get(STATE_COOKIE) && !event.url.pathname.startsWith('/auth/')) {
+		const picked = await pickUpSignIn(db, event.cookies, event.url.protocol === 'https:').catch(() => null);
+		if (picked) session = await userFromSession(db, picked);
+	}
 	event.locals.viewer = session?.user ?? null;
 	if (session) {
 		const { user } = session;
