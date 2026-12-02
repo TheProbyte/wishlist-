@@ -311,7 +311,7 @@
 					</div>
 				{/if}
 				<div class="flex items-center gap-2">
-					<label class="btn-ghost flex-1 cursor-pointer text-sm {uploading ? 'pointer-events-none opacity-60' : ''}">
+					<label class="btn-ghost relative flex-1 cursor-pointer text-sm {uploading ? 'pointer-events-none opacity-60' : ''}">
 						<Icon name="camera" size={18} />{uploading ? 'Uploading…' : 'Your own photo'}
 						<input type="file" accept="image/*" class="sr-only" onchange={choosePhoto} />
 					</label>

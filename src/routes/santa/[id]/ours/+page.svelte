@@ -162,7 +162,7 @@
 			<div class="space-y-2">
 				{#each g.gifts as gift (gift.id)}
 					{@const on = picked.includes(gift.id)}
-					<label class="flex items-center gap-3 rounded-[14px] p-2 ring-3 transition {gift.added ? 'opacity-50' : 'cursor-pointer'} {on ? 'bg-cocoa-800 ring-mustard-400' : 'bg-cocoa-850 ring-transparent'}">
+					<label class="relative flex items-center gap-3 rounded-[14px] p-2 ring-3 transition {gift.added ? 'opacity-50' : 'cursor-pointer'} {on ? 'bg-cocoa-800 ring-mustard-400' : 'bg-cocoa-850 ring-transparent'}">
 						<input type="checkbox" name="ids" value={gift.id} class="sr-only" checked={on} disabled={gift.added} onchange={() => togglePick(gift.id)} />
 						<ProductImage src={gift.image_url} alt={gift.title} size={96} seed={gift.id} class="h-12 w-12 shrink-0 rounded-[10px]" />
 						<span class="min-w-0 flex-1">
