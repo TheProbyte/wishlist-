@@ -133,8 +133,11 @@
 			</div>
 			<div class="mt-5 flex flex-wrap justify-center gap-2">
 				{#if recipients.length > 1}
-					<!-- A couple: each of their wish lists (their kids' are on there too). -->
+					<!-- A couple: their ideas together first, then each of their wish lists (their kids' are on there too). -->
 					<div class="grid w-full gap-2 sm:w-auto sm:grid-cols-2">
+						{#if data.ideas.theirs !== null}
+							<a href="/santa/{data.exchange.id}/theirs" class="btn-primary justify-center sm:col-span-2"><Icon name="gift" size={18} />Their ideas together{data.ideas.theirs ? ` (${data.ideas.theirs})` : ''}</a>
+						{/if}
 						{#each recipients as r (r.id)}<a href="/people/{r.id}" class="btn-teal justify-center">{r.name.split(' ')[0]}’s wish lists <Icon name="chevron-right" size={18} /></a>{/each}
 					</div>
 				{:else}
@@ -146,6 +149,18 @@
 	</div>
 {:else if data.exchange.drawn}
 	<p class="card mb-8 p-5 text-sm text-fg-muted">Names were drawn before you joined. Ask the organiser to draw again.</p>
+{/if}
+
+{#if data.ideas.ours !== null}
+	<!-- Couples: ideas for the two of you, for whoever draws you. -->
+	<a href="/santa/{data.exchange.id}/ours" class="card mb-8 flex items-center gap-3 p-4 transition active:translate-y-0.5">
+		<span class="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-cocoa-950 text-mustard-400"><Icon name="gift" size={22} /></span>
+		<span class="min-w-0 flex-1">
+			<span class="block font-bold">Ideas for you two</span>
+			<span class="block text-sm text-fg-muted">{data.ideas.ours ? `${data.ideas.ours} ${data.ideas.ours === 1 ? 'idea' : 'ideas'}` : 'Add things for the two of you'}{data.partner ? ` · with ${data.partner.name.split(' ')[0]}` : ''}</span>
+		</span>
+		<Icon name="chevron-right" size={18} class="shrink-0" />
+	</a>
 {/if}
 
 <section class="mb-8">

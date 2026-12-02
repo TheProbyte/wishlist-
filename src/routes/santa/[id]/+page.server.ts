@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { drawUnits, exchangeFor, unitsOf } from '#lib/server/santa.ts';
+import { couplesFor, drawUnits, exchangeFor, unitsOf } from '#lib/server/santa.ts';
 import { later, notify } from '#lib/server/push.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -8,7 +8,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const x = await exchangeFor(locals.db, params.id, locals.user.id);
 	if (!x) error(404, 'That Secret Santa isn’t one you’re in.');
 	const organiser = x.owner_id === locals.user.id;
-	const [{ results: members }, recipient, apart] = await Promise.all([
+	const [{ results: members }, recipient, apart, pairs, ideaCounts] = await Promise.all([
 		// Who's in. The organiser also sees who's opened their slip and who has ideas on their
 		// wish list (never who has whom).
 		locals.db
@@ -32,8 +32,12 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 					.bind(x.recipient_id, x.couples ? 1 : 0, x.id)
 					.all<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>()
 			: null,
-		organiser ? locals.db.prepare('SELECT a, b FROM exchange_apart WHERE exchange_id = ?').bind(x.id).all<{ a: string; b: string }>() : null
+		organiser ? locals.db.prepare('SELECT a, b FROM exchange_apart WHERE exchange_id = ?').bind(x.id).all<{ a: string; b: string }>() : null,
+		// Couples: you two, and the couple you drew (their ideas together are kept per couple).
+		x.couples ? couplesFor(locals.db, x.id, locals.user.id) : null,
+		x.couples ? locals.db.prepare('SELECT a, b, COUNT(*) AS n FROM couple_ideas WHERE exchange_id = ? GROUP BY a, b').bind(x.id).all<{ a: string; b: string; n: number }>() : null
 	]);
+	const ideasFor = (pair: [string, string] | null | undefined) => (pair ? (ideaCounts?.results.find((c) => c.a === pair[0] && c.b === pair[1])?.n ?? 0) : null);
 	// Couples are only couples both ways round (and while both are in).
 	const ids = new Set(members.map((m) => m.id));
 	const partnerOf = (m: { id: string; partner_id: string | null }) =>
@@ -48,6 +52,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		apart: apart?.results ?? [],
 		// Who you're giving to: one person, or a couple.
 		recipients: recipient?.results ?? [],
+		// How many ideas together: yours (to add to) and the couple you drew's (to pick from).
+		ideas: { ours: ideasFor(pairs?.ours), theirs: ideasFor(pairs?.theirs) },
 		// In couples, who you're giving with.
 		partner: couples ? (members.find((m) => m.id === partnerOf(members.find((o) => o.id === locals.user.id) ?? { id: '', partner_id: null })) ?? null) : null
 	};

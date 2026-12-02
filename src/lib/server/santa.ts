@@ -82,3 +82,25 @@ export async function exchangeFor(db: D1Database, id: string, userId: string) {
 			invite_token: string; drawn_at: number | null; recipient_id: string | null; couples: number; partner_id: string | null;
 		}>();
 }
+
+/**
+ * In a couples Secret Santa: your couple (you and your partner, paired both ways round) and the
+ * couple you drew, each as its two ids sorted: the key their ideas together are kept under.
+ * Nulls when it isn't couples, you aren't paired, or names aren't drawn yet.
+ */
+export async function couplesFor(db: D1Database, exchangeId: string, userId: string) {
+	const { results } = await db
+		.prepare(
+			`SELECT m.user_id, m.partner_id, m.recipient_id FROM exchange_members m
+			 JOIN exchanges e ON e.id = m.exchange_id AND e.couples = 1 WHERE m.exchange_id = ?`
+		)
+		.bind(exchangeId)
+		.all<{ user_id: string; partner_id: string | null; recipient_id: string | null }>();
+	const partnerOf = new Map(results.map((r) => [r.user_id, r.partner_id]));
+	const pairOf = (id: string | null | undefined): [string, string] | null => {
+		const p = id ? partnerOf.get(id) : null;
+		return id && p && partnerOf.get(p) === id ? ([id, p].sort() as [string, string]) : null;
+	};
+	const me = results.find((r) => r.user_id === userId);
+	return { ours: me ? pairOf(userId) : null, theirs: me ? pairOf(me.recipient_id) : null };
+}
