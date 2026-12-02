@@ -28,22 +28,38 @@ const text = (v: FormDataEntryValue | null, max: number) => String(v ?? '').trim
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const { x, pair } = await ourCouple(locals, params.id);
 	const partnerId = pair[0] === locals.user.id ? pair[1] : pair[0];
-	const [partner, { results: ideas }] = await Promise.all([
+	const [partner, { results: ideas }, { results: mine }] = await Promise.all([
 		locals.db.prepare('SELECT id, name, avatar_url, sticker FROM users WHERE id = ?').bind(partnerId).first<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>(),
-		// Never who's getting them: that's only for the couple who drew you.
+		// Never who's getting them, here or for gifts from your lists: that's only for the couple who
+		// drew you. Gifts from your lists show as they are on the list now.
 		locals.db
 			.prepare(
-				`SELECT i.id, i.title, i.url, i.image_url, i.price_cents, i.currency, i.store, i.note, u.name AS added_by
-				 FROM couple_ideas i LEFT JOIN users u ON u.id = i.added_by
-				 WHERE i.exchange_id = ? AND i.a = ? AND i.b = ? ORDER BY i.created_at`
+				`SELECT c.id, c.item_id, COALESCE(g.title, c.title) AS title, COALESCE(g.url, c.url) AS url, COALESCE(g.image_url, c.image_url) AS image_url,
+				        CASE WHEN g.id IS NULL THEN c.price_cents ELSE g.price_cents END AS price_cents, COALESCE(g.currency, c.currency) AS currency,
+				        COALESCE(g.store, c.store) AS store, c.note, u.name AS added_by, COALESCE(k.name, o.name) AS from_list
+				 FROM couple_ideas c LEFT JOIN users u ON u.id = c.added_by
+				 LEFT JOIN items g ON g.id = c.item_id LEFT JOIN lists l ON l.id = g.list_id
+				 LEFT JOIN users o ON o.id = l.owner_id LEFT JOIN kids k ON k.id = l.kid_id
+				 WHERE c.exchange_id = ? AND c.a = ? AND c.b = ? ORDER BY c.created_at`
 			)
 			.bind(x.id, pair[0], pair[1])
-			.all<{ id: string; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null; added_by: string | null }>()
+			.all<{ id: string; item_id: string | null; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null; added_by: string | null; from_list: string | null }>(),
+		// Your own gifts (and your kids'), to add from: just what they are, never who's getting them.
+		locals.db
+			.prepare(
+				`SELECT g.id, g.title, g.image_url, g.price_cents, g.currency, k.name AS kid
+				 FROM items g JOIN lists l ON l.id = g.list_id AND l.kind = 'master' AND l.owner_id = ? LEFT JOIN kids k ON k.id = l.kid_id
+				 ORDER BY l.kid_id IS NOT NULL, k.created_at, g.rank, g.created_at`
+			)
+			.bind(locals.user.id)
+			.all<{ id: string; title: string; image_url: string | null; price_cents: number | null; currency: string | null; kid: string | null }>()
 	]);
+	const linked = new Set(ideas.map((i) => i.item_id).filter(Boolean));
 	return {
 		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency, drawn: !!x.drawn_at },
 		partner,
-		ideas
+		ideas,
+		mine: mine.map((g) => ({ ...g, added: linked.has(g.id) }))
 	};
 };
 
@@ -75,16 +91,55 @@ export const actions: Actions = {
 			.run();
 		return { added: true, notice: read && !read.ok ? 'Added. The shop didn’t share everything, so tap it to fill in the price.' : null };
 	},
+	/** Gifts from your own wish list (or your kids'), linked so they're taken in both places at once. */
+	addFromList: async ({ request, locals, params }) => {
+		const { x, pair } = await ourCouple(locals, params.id);
+		const ids = [...new Set((await request.formData()).getAll('ids').map(String))].slice(0, MAX_IDEAS);
+		if (!ids.length) return fail(400, { error: 'Pick a gift or two first.' });
+		const [{ results: gifts }, count] = await Promise.all([
+			locals.db
+				.prepare(
+					`SELECT g.id, g.title, g.url, g.image_url, g.price_cents, g.currency, g.store FROM items g
+					 JOIN lists l ON l.id = g.list_id AND l.kind = 'master' AND l.owner_id = ?
+					 WHERE g.id IN (${ids.map(() => '?').join(',')})
+					   AND g.id NOT IN (SELECT item_id FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ? AND item_id IS NOT NULL)`
+				)
+				.bind(locals.user.id, ...ids, x.id, pair[0], pair[1])
+				.all<{ id: string; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null }>(),
+			locals.db.prepare('SELECT COUNT(*) AS n FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).first<{ n: number }>()
+		]);
+		const room = Math.max(0, MAX_IDEAS - (count?.n ?? 0));
+		const adding = gifts.slice(0, room);
+		if (adding.length)
+			await locals.db.batch(
+				adding.map((g) =>
+					locals.db
+						.prepare(
+							`INSERT INTO couple_ideas (id, exchange_id, a, b, title, url, image_url, price_cents, currency, store, added_by, item_id)
+							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+						)
+						.bind(newId('cid'), x.id, pair[0], pair[1], g.title, g.url, g.image_url, g.price_cents, g.currency, g.store, locals.user.id, g.id)
+				)
+			);
+		return { addedFromList: adding.length, notice: adding.length < gifts.length ? 'That’s plenty of ideas! Some weren’t added.' : null };
+	},
 	save: async ({ request, locals, params }) => {
 		const { x, pair } = await ourCouple(locals, params.id);
 		const form = await request.formData();
+		const id = String(form.get('id'));
+		const linked = await locals.db.prepare('SELECT item_id FROM couple_ideas WHERE id = ? AND exchange_id = ? AND a = ? AND b = ?').bind(id, x.id, pair[0], pair[1]).first<{ item_id: string | null }>();
+		if (linked?.item_id) {
+			// From a wish list: its name, price and link are the list's; the note is yours.
+			await locals.db.prepare('UPDATE couple_ideas SET note = ? WHERE id = ? AND exchange_id = ? AND a = ? AND b = ?').bind(text(form.get('note'), 300), id, x.id, pair[0], pair[1]).run();
+			return { saved: true };
+		}
 		const title = text(form.get('title'), 200);
 		if (!title) return fail(400, { error: 'Give it a name.' });
 		const p = price(form.get('price'));
 		const url = text(form.get('url'), 2000);
 		await locals.db
 			.prepare('UPDATE couple_ideas SET title = ?, price_cents = ?, currency = ?, note = ?, url = ? WHERE id = ? AND exchange_id = ? AND a = ? AND b = ?')
-			.bind(title, p?.cents ?? null, p?.currency ?? null, text(form.get('note'), 300), url && normaliseUrl(url) ? url : null, String(form.get('id')), x.id, pair[0], pair[1])
+			.bind(title, p?.cents ?? null, p?.currency ?? null, text(form.get('note'), 300), url && normaliseUrl(url) ? url : null, id, x.id, pair[0], pair[1])
 			.run();
 		return { saved: true };
 	},

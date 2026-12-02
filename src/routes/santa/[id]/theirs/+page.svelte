@@ -31,7 +31,7 @@
 {#if data.ideas.length}
 	<ul class="space-y-2.5">
 		{#each data.ideas as idea (idea.id)}
-			<li class="card p-2.5 {idea.ours ? 'ring-3 ring-teal-500' : ''}">
+			<li class="card p-2.5 {idea.ours ? 'ring-3 ring-teal-500' : ''} {idea.taken ? 'opacity-60' : ''}">
 				<div class="flex items-center gap-3">
 					<ProductImage src={idea.image_url} alt={idea.title} size={112} seed={idea.id} class="h-16 w-16 shrink-0 rounded-[12px]" />
 					<div class="min-w-0 flex-1">
@@ -39,19 +39,24 @@
 						<p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-fg-faint">
 							{#if idea.price_cents != null}<span class="font-bold text-mustard-400 tabular-nums">{formatPrice(idea.price_cents, idea.currency)}</span>{/if}
 							{#if idea.url}<a href={idea.url} target="_blank" rel="noopener noreferrer" class="inline-flex min-h-8 items-center gap-1 font-bold hover:text-teal-300">{idea.store ?? 'See it'}<Icon name="external" size={11} /></a>{/if}
+							{#if idea.from_list}<span class="font-bold text-teal-300">Also on {idea.from_list.split(' ')[0]}’s list</span>{/if}
 						</p>
 						{#if idea.note}<p class="line-clamp-2 text-xs text-fg-muted italic">“{idea.note}”</p>{/if}
 					</div>
 				</div>
 				{#if idea.ours}
-					<form method="POST" action="?/unclaim" use:enhance class="mt-2 flex items-center justify-between gap-2">
-						<input type="hidden" name="id" value={idea.id} />
-						<span class="flex items-center gap-1.5 text-sm font-bold text-teal-300"><Icon name="check" size={16} />{data.together ? (idea.by === 'You' ? 'You’re getting this' : `${idea.by} is getting this`) : 'You’re getting this'}</span>
-						<button class="btn-ghost min-h-10 text-sm">Undo</button>
+					<form method="POST" action={idea.item_id ? '?/unclaimGift' : '?/unclaim'} use:enhance class="mt-2 flex items-center justify-between gap-2">
+						<input type="hidden" name="id" value={idea.item_id ?? idea.id} />
+						<span class="flex items-center gap-1.5 text-sm font-bold text-teal-300"><Icon name="check" size={16} />{idea.by === 'You' || !data.together ? 'You’re getting this' : `${idea.by ?? 'Your partner'} is getting this`}</span>
+						{#if idea.mineToUndo}<button class="btn-ghost min-h-10 text-sm">Undo</button>{/if}
 					</form>
+				{:else if idea.taken}
+					<p class="mt-2 flex items-center gap-1.5 text-sm font-bold text-fg-faint"><Icon name="check" size={16} />Someone’s already getting this</p>
+				{:else if idea.chipping}
+					<p class="mt-2 text-sm text-fg-muted">People are chipping in on this one on {idea.from_list?.split(' ')[0] ?? 'their'}’s list.</p>
 				{:else}
-					<form method="POST" action="?/claim" use:enhance class="mt-2">
-						<input type="hidden" name="id" value={idea.id} />
+					<form method="POST" action={idea.item_id ? '?/claimGift' : '?/claim'} use:enhance class="mt-2">
+						<input type="hidden" name="id" value={idea.item_id ?? idea.id} />
 						<button class="btn-teal w-full text-sm">{we} get this</button>
 					</form>
 				{/if}

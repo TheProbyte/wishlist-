@@ -1,4 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
+import { claim, unclaim } from '#lib/server/giving.ts';
 import { couplesFor, exchangeFor } from '#lib/server/santa.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -21,24 +22,72 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const { x, pair, us } = await theirCouple(locals, params.id);
 	const [{ results: couple }, { results: ideas }] = await Promise.all([
 		locals.db.prepare('SELECT id, name, avatar_url, sticker FROM users WHERE id IN (?, ?)').bind(pair[0], pair[1]).all<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>(),
+		// Gifts from their own lists are the gifts themselves: as they are now, and taken if anyone
+		// (on their lists or here) is getting them.
 		locals.db
 			.prepare(
-				`SELECT i.id, i.title, i.url, i.image_url, i.price_cents, i.currency, i.store, i.note, i.claimed_by, u.name AS claimer
-				 FROM couple_ideas i LEFT JOIN users u ON u.id = i.claimed_by
-				 WHERE i.exchange_id = ? AND i.a = ? AND i.b = ? ORDER BY i.created_at`
+				`SELECT c.id, c.item_id, COALESCE(g.title, c.title) AS title, COALESCE(g.url, c.url) AS url, COALESCE(g.image_url, c.image_url) AS image_url,
+				        CASE WHEN g.id IS NULL THEN c.price_cents ELSE g.price_cents END AS price_cents, COALESCE(g.currency, c.currency) AS currency,
+				        COALESCE(g.store, c.store) AS store, c.note, c.claimed_by, u.name AS claimer,
+				        COALESCE(k.name, o.name) AS from_list, g.quantity,
+				        (SELECT COALESCE(SUM(x.quantity), 0) FROM claims x WHERE x.item_id = g.id) AS gift_claimed,
+				        (SELECT COALESCE(SUM(y.amount_cents), 0) FROM contributions y WHERE y.item_id = g.id) AS gift_chipped,
+				        (SELECT x.giver_user_id FROM claims x WHERE x.item_id = g.id AND x.giver_user_id IN (${us.map(() => '?').join(',')}) ORDER BY x.created_at LIMIT 1) AS gift_ours,
+				        (SELECT x.giver_name FROM claims x WHERE x.item_id = g.id AND x.giver_user_id IN (${us.map(() => '?').join(',')}) ORDER BY x.created_at LIMIT 1) AS gift_ours_name
+				 FROM couple_ideas c LEFT JOIN users u ON u.id = c.claimed_by
+				 LEFT JOIN items g ON g.id = c.item_id LEFT JOIN lists l ON l.id = g.list_id
+				 LEFT JOIN users o ON o.id = l.owner_id LEFT JOIN kids k ON k.id = l.kid_id
+				 WHERE c.exchange_id = ? AND c.a = ? AND c.b = ? ORDER BY c.created_at`
 			)
-			.bind(x.id, pair[0], pair[1])
-			.all<{ id: string; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null; claimed_by: string | null; claimer: string | null }>()
+			.bind(...us, ...us, x.id, pair[0], pair[1])
+			.all<{
+				id: string; item_id: string | null; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null;
+				claimed_by: string | null; claimer: string | null; from_list: string | null; quantity: number | null; gift_claimed: number; gift_chipped: number; gift_ours: string | null; gift_ours_name: string | null;
+			}>()
 	]);
+	const first = (name: string | null) => name?.split(' ')[0] ?? null;
 	return {
 		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency },
 		couple,
 		together: us.length > 1,
-		ideas: ideas.map(({ claimed_by, claimer, ...i }) => ({ ...i, ours: !!claimed_by && us.includes(claimed_by), by: claimed_by === locals.user.id ? 'You' : (claimer?.split(' ')[0] ?? null) }))
+		ideas: ideas.map((i) => {
+			const base = { id: i.id, item_id: i.item_id, title: i.title, url: i.url, image_url: i.image_url, price_cents: i.price_cents, currency: i.currency, store: i.store, note: i.note, from_list: i.item_id ? i.from_list : null };
+			if (!i.item_id) return { ...base, ours: !!i.claimed_by && us.includes(i.claimed_by), mineToUndo: !!i.claimed_by && us.includes(i.claimed_by), by: i.claimed_by === locals.user.id ? 'You' : first(i.claimer), taken: false, chipping: false };
+			// A gift from their list: yours if either of you is getting it; taken if someone else has it all.
+			const ours = !!i.gift_ours;
+			const covered = i.price_cents != null && i.gift_chipped > 0 && i.gift_chipped >= i.price_cents;
+			return {
+				...base,
+				ours,
+				// Only whoever claimed a gift can let it go (as on their lists).
+				mineToUndo: i.gift_ours === locals.user.id,
+				by: i.gift_ours === locals.user.id ? 'You' : first(i.gift_ours_name),
+				taken: !ours && ((i.gift_claimed ?? 0) >= (i.quantity ?? 1) || covered),
+				chipping: !ours && i.gift_chipped > 0 && !covered
+			};
+		})
 	};
 };
 
+/** A gift from their own list, on this couple's list: claimed like any of their gifts. */
+const linkedGift = (locals: App.Locals, x: { id: string }, pair: [string, string]) => (itemId: string) =>
+	locals.db
+		.prepare(
+			`SELECT g.id, g.quantity, g.price_cents, l.owner_id FROM items g JOIN lists l ON l.id = g.list_id
+			 JOIN couple_ideas c ON c.item_id = g.id AND c.exchange_id = ? AND c.a = ? AND c.b = ? WHERE g.id = ?`
+		)
+		.bind(x.id, pair[0], pair[1], itemId)
+		.first<{ id: string; quantity: number; owner_id: string; price_cents: number | null }>();
+
 export const actions: Actions = {
+	claimGift: async ({ request, locals, params, cookies }) => {
+		const { x, pair } = await theirCouple(locals, params.id);
+		return claim(locals.db, request, cookies, locals.user, linkedGift(locals, x, pair));
+	},
+	unclaimGift: async ({ request, locals, params, cookies }) => {
+		const { x, pair } = await theirCouple(locals, params.id);
+		return unclaim(locals.db, request, cookies, locals.user, linkedGift(locals, x, pair));
+	},
 	claim: async ({ request, locals, params }) => {
 		const { x, pair } = await theirCouple(locals, params.id);
 		const id = String((await request.formData()).get('id') ?? '');
