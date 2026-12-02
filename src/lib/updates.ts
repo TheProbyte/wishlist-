@@ -1,0 +1,35 @@
+/**
+ * Update notes: what's new, shown once to everyone signed in, the next time they open the app.
+ * Updates they missed are combined into one pop-up (newest first). New accounts start with all of
+ * these seen.
+ *
+ * To announce an update, add an entry at the top with the next id. Keep each note to a line, in
+ * plain words.
+ */
+export interface Update {
+	id: number;
+	/** YYYY-MM-DD */
+	date: string;
+	notes: string[];
+}
+
+export const UPDATES: Update[] = [
+	{
+		id: 1,
+		date: '2026-12-02',
+		notes: [
+			'Update notes, like these: after an update you’ll see what’s new, once.',
+			'Couples Secret Santa: each couple has a shared list of ideas for the two of you, separate from your own lists.',
+			'Add gifts to your couple’s list straight from your own list. Whoever gets one, it’s taken in both places, and you never see who.'
+		]
+	}
+];
+
+export const LATEST_UPDATE = Math.max(0, ...UPDATES.map((u) => u.id));
+
+/** The notes someone hasn't seen yet, newest first, all in one list. */
+export function unseenNotes(seen: number | null | undefined, updates: Update[] = UPDATES): string[] {
+	return updates.filter((u) => u.id > (seen ?? 0))
+		.sort((a, b) => b.id - a.id)
+		.flatMap((u) => u.notes);
+}

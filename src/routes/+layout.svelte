@@ -18,9 +18,10 @@
 	import { onMount } from 'svelte';
 	import { TABS, navDirection, prefersReducedMotion, setNavDirection, tabIndex } from '#lib/motion.ts';
 	import { shell } from '#lib/shell.svelte.ts';
+	import WhatsNew from '#lib/components/WhatsNew.svelte';
 	import type { LayoutProps } from './$types';
 
-	let { children }: LayoutProps = $props();
+	let { children, data }: LayoutProps = $props();
 	// Pages givers see through a share link: no app navigation.
 	const shared = $derived(page.url.pathname.startsWith('/s/') || page.url.pathname.startsWith('/u/'));
 	// Signing in: no app tabs yet (they'd only lead back here).
@@ -335,3 +336,4 @@
 
 <ContextMenu />
 <UndoStrip />
+{#if data.news?.length}<WhatsNew notes={data.news} />{/if}

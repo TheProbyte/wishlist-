@@ -112,3 +112,18 @@ test('Secret Santa in couples: each couple draws another couple, never themselve
 		assert.notEqual(coupleOf(out.get('cam')!)[0], 'kade');
 	}
 });
+
+test('Update notes: missed updates come together in one list, newest first', async () => {
+	const { unseenNotes, LATEST_UPDATE, UPDATES } = await import('../src/lib/updates.ts');
+	const updates = [
+		{ id: 1, date: '2026-12-02', notes: ['one'] },
+		{ id: 3, date: '2026-12-09', notes: ['three a', 'three b'] },
+		{ id: 2, date: '2026-12-05', notes: ['two'] }
+	];
+	assert.deepEqual(unseenNotes(1, updates), ['three a', 'three b', 'two']);
+	assert.deepEqual(unseenNotes(3, updates), []);
+	assert.deepEqual(unseenNotes(null, updates), ['three a', 'three b', 'two', 'one']);
+	// The real list: ids are unique, and the latest is the highest.
+	assert.equal(new Set(UPDATES.map((u) => u.id)).size, UPDATES.length);
+	assert.equal(LATEST_UPDATE, Math.max(...UPDATES.map((u) => u.id)));
+});

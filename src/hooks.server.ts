@@ -57,6 +57,7 @@ export const handle: Handle = async ({ event, resolve: kitResolve }) => {
 		const { user } = session;
 		event.locals.user = user;
 		event.locals.look = session.look;
+		event.locals.seenUpdate = session.seenUpdate;
 		// Once a day, the first visit sets off the reminders (in the background).
 		later(dailyReminders(db));
 		// Devices signed in before owner markers existed get theirs now (once).

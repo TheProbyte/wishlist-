@@ -11,6 +11,8 @@ declare global {
 			viewer: User | null;
 			/** The signed-in person's colours, read along with their session (undefined until looked up). */
 			look?: { theme: string | null; highlight: string | null };
+			/** The newest update whose notes the signed-in person has seen (read with their session). */
+			seenUpdate?: number | null;
 			/** Whether Google sign-in is switched on (keys are set). */
 			authEnabled: boolean;
 		}

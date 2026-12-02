@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { ensureMaster, newId, newToken } from './db';
 import { GIVER_COOKIE } from './giving';
+import { LATEST_UPDATE } from '#lib/updates.ts';
 import type { User } from '#lib/types.ts';
 import type { Cookies } from '@sveltejs/kit';
 
@@ -44,14 +45,14 @@ async function sha256(text: string): Promise<string> {
 export async function userFromSession(db: D1Database, token: string) {
 	const row = await db
 		.prepare(
-			`SELECT u.id, u.name, u.email, u.avatar_url, u.theme, u.highlight, u.owner_mark FROM sessions s JOIN users u ON u.id = s.user_id
+			`SELECT u.id, u.name, u.email, u.avatar_url, u.theme, u.highlight, u.owner_mark, u.seen_update FROM sessions s JOIN users u ON u.id = s.user_id
 			 WHERE s.id = ? AND s.expires_at > unixepoch()`
 		)
 		.bind(await sha256(token))
-		.first<User & { theme: string | null; highlight: string | null; owner_mark: string | null }>();
+		.first<User & { theme: string | null; highlight: string | null; owner_mark: string | null; seen_update: number | null }>();
 	if (!row) return null;
-	const { theme, highlight, owner_mark, ...user } = row;
-	return { user: user as User, look: { theme, highlight }, ownerMark: owner_mark };
+	const { theme, highlight, owner_mark, seen_update, ...user } = row;
+	return { user: user as User, look: { theme, highlight }, ownerMark: owner_mark, seenUpdate: seen_update };
 }
 
 /* ---------------------------------------------------------------- signing in */
@@ -202,7 +203,8 @@ export async function upsertGoogleUser(db: D1Database, p: GoogleProfile): Promis
 			await db.prepare('UPDATE users SET google_sub = ?, email = ?, name = ?, avatar_url = ? WHERE id = ?').bind(p.sub, p.email, p.name, p.picture, id).run();
 		} else {
 			id = newId('usr');
-			await db.prepare('INSERT INTO users (id, google_sub, email, name, avatar_url) VALUES (?, ?, ?, ?, ?)').bind(id, p.sub, p.email, p.name, p.picture).run();
+			// New here: every update so far counts as seen (no notes about things before your time).
+			await db.prepare('INSERT INTO users (id, google_sub, email, name, avatar_url, seen_update) VALUES (?, ?, ?, ?, ?, ?)').bind(id, p.sub, p.email, p.name, p.picture, LATEST_UPDATE).run();
 		}
 	}
 	await ensureMaster(db, id);
