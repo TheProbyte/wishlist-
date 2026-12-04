@@ -15,6 +15,11 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 8,
+		date: '2026-12-04',
+		notes: ['On your couple’s shared list you can pick several at once and delete them: hold a gift (or tap the tick box button), tap the others, then Delete. In rows, swipe one left to delete it. Undo puts them back.']
+	},
+	{
 		id: 7,
 		date: '2026-12-04',
 		notes: ['On someone’s list, “Most wanted” now always shows their own top three. If one’s taken it stays there, marked taken, instead of the next gift moving up.']

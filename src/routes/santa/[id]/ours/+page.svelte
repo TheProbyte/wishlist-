@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { fly } from 'svelte/transition';
 	import { deserialize, enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import Avatar from '#lib/components/Avatar.svelte';
@@ -12,7 +13,11 @@
 	import PasteBar from '#lib/components/PasteBar.svelte';
 	import ProductImage from '#lib/components/ProductImage.svelte';
 	import { formatPrice } from '#lib/format.ts';
+	import { holdDrag } from '#lib/holdDrag.ts';
+	import { dur } from '#lib/motion.ts';
 	import { getPref, setPref } from '#lib/prefs.ts';
+	import { swipeRow } from '#lib/swipeRow.ts';
+	import { isHidden, undoable } from '#lib/undo.svelte.ts';
 	import type { PageProps } from './$types';
 
 	/**
@@ -105,12 +110,46 @@
 		await post('rate', { id: idea.id, rating: String(rating) });
 		await invalidateAll();
 	}
-	async function takeOff(id: string) {
-		viewSheet = false;
-		const result = await post('remove', { id });
-		await invalidateAll();
-		note(result.type === 'success' ? 'Taken off the shared list' : 'Couldn’t take it off. Try again.');
+	// What's on screen: ideas waiting to be deleted (Undo still showing) are left out.
+	const shown = $derived(data.ideas.filter((i) => !isHidden(`idea:${i.id}`)));
+	const short = (t: string) => (t.length > 28 ? `${t.slice(0, 26).trimEnd()}…` : t);
+	/** Delete ideas: gone from the screen now, with Undo for a few seconds before the server is
+	 *  told. Gifts from your own lists only come off this list; they stay on yours. */
+	function takeOff(ids: string[]) {
+		if (!ids.length) return;
+		if (viewingId && ids.includes(viewingId)) viewSheet = false;
+		stopSelecting();
+		const gone = data.ideas.filter((i) => ids.includes(i.id));
+		const what = ids.length === 1 ? `“${short(gone[0]?.title ?? 'idea')}”` : `${ids.length} ideas`;
+		undoable({
+			message: gone.some((i) => i.item_id) ? `Took ${what} off the shared list` : `Deleted ${what}`,
+			requests: [{ url: `/santa/${data.exchange.id}/ours?/remove`, body: { ids } }],
+			keys: ids.map((id) => `idea:${id}`),
+			revert: () => {},
+			done: (ok) => {
+				if (ok) invalidateAll();
+				else note('Couldn’t do that, so it’s back.');
+			}
+		});
 	}
+
+	// Select several: hold a card (or tap Select), tick some, delete them together.
+	let selecting = $state(false);
+	let selected = $state<string[]>([]);
+	const isSelected = (id: string) => selected.includes(id);
+	function toggleSelect(id: string) {
+		selected = isSelected(id) ? selected.filter((x) => x !== id) : [...selected, id];
+	}
+	function startSelecting(first?: string) {
+		plusOpen = false;
+		selecting = true;
+		selected = first ? [first] : [];
+	}
+	function stopSelecting() {
+		selecting = false;
+		selected = [];
+	}
+	const allSelected = $derived(shown.length > 0 && shown.every((i) => selected.includes(i.id)));
 
 	// Adding from your own wish list (and your kids'): tick the ones you'd both love.
 	let pickOpen = $state(false);
@@ -162,22 +201,46 @@
 <PasteBar bind:value={link} onsubmit={addFrom} onpastelink={addFrom} onplus={() => (plusOpen = true)} class="mb-4 sm:mb-6" />
 
 <div class="mb-3 flex items-center gap-2">
-	<p class="min-w-0 flex-1 text-sm font-bold text-fg-faint">{adding ? 'Adding…' : `${data.ideas.length} ${data.ideas.length === 1 ? 'idea' : 'ideas'}`}</p>
+	<p class="min-w-0 flex-1 text-sm font-bold text-fg-faint">{adding ? 'Adding…' : `${shown.length} ${shown.length === 1 ? 'idea' : 'ideas'}`}</p>
 	{#if data.mine.length}
 		<button class="chip shrink-0 hover:text-fg" onclick={() => { picked = []; pickOpen = true; }}><Icon name="plus" size={15} />From your list</button>
+	{/if}
+	{#if shown.length}
+		<button class="chip w-9 shrink-0 justify-center px-0 hover:text-fg {selecting ? 'chip-on' : ''}" aria-label="Select several" aria-pressed={selecting} onclick={() => (selecting ? stopSelecting() : startSelecting())}>
+			<Icon name="check-box" size={17} />
+		</button>
 	{/if}
 	<button class="chip w-9 shrink-0 justify-center px-0 hover:text-fg" aria-label={view === 'grid' ? 'Show as a list' : 'Show as photos'} onclick={toggleView}>
 		<Icon name={view === 'grid' ? 'rows' : 'grid'} size={17} />
 	</button>
 </div>
 
-{#if data.ideas.length}
+{#if shown.length}
 	<div class="@container">
 		<div class={view === 'row' ? 'grid grid-cols-1 gap-2 @xl:grid-cols-2 @xl:gap-3 @4xl:grid-cols-3' : 'grid grid-cols-2 gap-2.5 @xl:gap-5 @[38rem]:grid-cols-3 @4xl:grid-cols-4'} role="list">
-			{#each data.ideas as idea (idea.id)}
-				<div class="relative" role="listitem">
-					<ItemCard item={idea} layout={view} icon={catIcon(idea.category_id)} onopen={() => openIdea(idea)} onrate={idea.item_id ? undefined : (r) => rate(idea, r)} />
-					{#if idea.item_id}
+			{#each shown as idea (idea.id)}
+				<div
+					class="relative"
+					role="listitem"
+					data-gift={idea.id}
+					use:swipeRow={{ enabled: view === 'row' && !selecting, onleft: () => takeOff([idea.id]) }}
+					use:holdDrag={{ id: idea.id, enabled: !selecting, draggable: false, onhold: (id) => startSelecting(id) }}
+				>
+					{#if view === 'row'}
+						<!-- Under the row, what a swipe to the left does. -->
+						<span class="swipe-under pointer-events-none absolute inset-0 flex items-center justify-end rounded-[var(--radius-card)] px-5 text-sm font-bold" aria-hidden="true">
+							<span class="swipe-del flex items-center gap-1.5 text-cream">Delete<Icon name="close" size={18} /></span>
+						</span>
+					{/if}
+					<ItemCard
+						item={idea}
+						layout={view}
+						icon={catIcon(idea.category_id)}
+						onopen={() => (selecting ? toggleSelect(idea.id) : openIdea(idea))}
+						onrate={idea.item_id || selecting ? undefined : (r) => rate(idea, r)}
+						selected={selecting ? isSelected(idea.id) : null}
+					/>
+					{#if idea.item_id && !selecting}
 						<!-- From someone's own list: kept in step with it. -->
 						<span class="pointer-events-none absolute {view === 'row' ? 'right-2 bottom-2' : 'top-2.5 right-2.5'} z-10 rounded-full bg-cocoa-950/85 px-2 py-0.5 text-[11px] font-bold text-teal-300 shadow-[0_2px_0_0_var(--color-edge)]">From {fromLabel(idea.from_list)}</span>
 					{/if}
@@ -190,6 +253,19 @@
 		<Icon name="gift" size={28} class="mx-auto text-mustard-400" />
 		<p class="mt-2 font-bold">No ideas yet</p>
 		<p class="mt-1 text-sm text-fg-muted">Paste a link or a whole wish list above, add from your own list, or tap + to write one in: a board game for the two of you, something for your place, something for the kids.</p>
+	</div>
+{/if}
+
+<!-- Select several: the action bar sits above the tab bar while selecting. -->
+{#if selecting}
+	<div class="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 px-3 sm:bottom-5" transition:fly={{ y: 90, duration: dur(220), opacity: 1 }}>
+		<div class="mx-auto flex max-w-3xl items-center gap-1.5 rounded-[var(--radius-card)] bg-cocoa-900 p-2 shadow-[0_4px_0_0_var(--color-edge),0_16px_40px_-10px_rgb(0_0_0/0.7)] ring-2 ring-cocoa-700">
+			<button class="btn-quiet grid min-h-10 w-10 place-items-center px-0" aria-label="Stop selecting" onclick={stopSelecting}><Icon name="close" size={18} /></button>
+			<span class="text-sm font-bold whitespace-nowrap">{selected.length}<span class="hidden min-[400px]:inline">{' picked'}</span></span>
+			<button class="btn-quiet min-h-10 px-2 text-sm" onclick={() => (selected = allSelected ? [] : shown.map((i) => i.id))}>{allSelected ? 'None' : 'All'}</button>
+			<span class="flex-1"></span>
+			<button class="btn-danger min-h-10 px-3 text-sm" disabled={!selected.length} onclick={() => takeOff([...selected])}>Delete</button>
+		</div>
 	</div>
 {/if}
 
@@ -217,7 +293,7 @@
 				{:else if viewing.added_by}
 					<p class="text-fg-muted">Added by {viewing.added_by === data.me?.name ? 'you' : viewing.added_by.split(' ')[0]}, for the two of you.</p>
 				{/if}
-				<button class="btn-quiet mt-2 min-h-10 px-0 text-sm text-rust-300 hover:text-rust-300" onclick={() => takeOff(viewing.id)}>Take off the shared list</button>
+				<button class="btn-quiet mt-2 min-h-10 px-0 text-sm text-rust-300 hover:text-rust-300" onclick={() => viewing && takeOff([viewing.id])}>Take off the shared list</button>
 			</div>
 		</div>
 	{/if}
@@ -240,7 +316,7 @@
 	</div>
 </Modal>
 
-<ItemEditor bind:open={editorOpen} {draft} categories={data.categories} saveLabel="Save idea" ondrop={(id) => takeOff(id)} onfail={(m) => note(m, 3500)} />
+<ItemEditor bind:open={editorOpen} {draft} categories={data.categories} saveLabel="Save idea" ondrop={(id) => takeOff([id])} onfail={(m) => note(m, 3500)} />
 
 <!-- A wish list or registry that was pasted in: tick what to add. -->
 <Modal bind:open={foundOpen} title="Found {found.length} {found.length === 1 ? 'gift' : 'gifts'}">

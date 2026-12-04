@@ -302,10 +302,14 @@ export const actions: Actions = {
 			.run();
 		return { saved: true };
 	},
+	/** One idea or several (`id`, or `ids` from selecting). Gifts from your own lists only come off
+	 *  this list: the gift itself, and anyone getting it, stay as they are. */
 	remove: async ({ request, locals, params }) => {
 		const { x, pair } = await ourCouple(locals, params.id);
-		const id = String((await request.formData()).get('id') ?? '');
-		await locals.db.prepare('DELETE FROM couple_ideas WHERE id = ? AND exchange_id = ? AND a = ? AND b = ?').bind(id, x.id, pair[0], pair[1]).run();
-		return { removed: id };
+		const form = await request.formData();
+		const ids = [...new Set([...form.getAll('ids'), ...form.getAll('id')].map(String).filter(Boolean))].slice(0, 200);
+		if (!ids.length) return fail(400, { error: 'Nothing to delete.' });
+		await locals.db.batch(ids.map((id) => locals.db.prepare('DELETE FROM couple_ideas WHERE id = ? AND exchange_id = ? AND a = ? AND b = ?').bind(id, x.id, pair[0], pair[1])));
+		return { removed: ids };
 	}
 };
