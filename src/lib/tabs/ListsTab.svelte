@@ -14,7 +14,7 @@
 	import ListForm from '#lib/components/ListForm.svelte';
 	import Present from '#lib/components/Present.svelte';
 	import ShelfItem from '#lib/components/ShelfItem.svelte';
-	import SantaHat from '#lib/components/SantaHat.svelte';
+	import SantaBadge from '#lib/components/SantaBadge.svelte';
 	import Countdown from '#lib/components/Countdown.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -215,7 +215,7 @@
 	<!-- A Secret Santa you're in: where it's up to (never who you have). -->
 	{@const status = !x.drawn ? `Waiting for names to be drawn · ${x.members} in` : !x.seen ? (x.couples ? `Names are drawn: open your slip to see which couple ${x.paired ? 'you two have' : 'you have'}` : 'Names are drawn: open your slip') : 'You’ve got your match: time to shop'}
 	<a href="/santa/{x.id}" class="card rise mb-3 flex items-center gap-3 p-2.5 pr-3 transition active:translate-y-0.5 {x.drawn && !x.seen ? 'ring-3 ring-mustard-400' : ''}">
-		<span class="grid h-12 w-14 shrink-0 place-items-center"><SantaHat size={54} slips={x.drawn ? 1 : 3} /></span>
+		<SantaBadge class="h-12 w-14 shrink-0" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-[15px] font-bold"><span class="text-xs font-bold tracking-wider text-rust-300 uppercase">Secret Santa</span> {x.name}</span>
 			<span class="block text-[13px] leading-snug text-fg-muted">{status}{x.date ? ` · ${countdownLabel(x.date)}` : ''}</span>

@@ -955,21 +955,23 @@ html[data-nav='morph']::view-transition-group(*) {
 	}
 }
 
-/* December: string lights along the shelves. */
+/* December: string lights along the shelves. Each strand fits a whole number of bulbs (the
+   spacing stretches a little to fit), and the wire runs from the first bulb to the last, so no
+   bulb is ever cut in half at the end of a shelf. */
 :root[data-season='winter'] .shelf-plank::before {
 	content: '';
 	position: absolute;
-	left: 0;
-	right: 0;
+	left: 4px;
+	right: 4px;
 	top: -7px;
 	height: 12px;
 	pointer-events: none;
 	background:
-		radial-gradient(circle at 7px 8px, #ef8f9b 0 3.2px, transparent 3.8px) 0 0 / 56px 12px,
-		radial-gradient(circle at 21px 8px, #e8a83a 0 3.2px, transparent 3.8px) 0 0 / 56px 12px,
-		radial-gradient(circle at 35px 8px, #7cc2ba 0 3.2px, transparent 3.8px) 0 0 / 56px 12px,
-		radial-gradient(circle at 49px 8px, #f3e7cf 0 3.2px, transparent 3.8px) 0 0 / 56px 12px,
-		linear-gradient(transparent 4px, rgb(43 29 20 / 0.9) 4px 5.5px, transparent 5.5px);
+		radial-gradient(circle at 12.5% 8px, #ef8f9b 0 3.2px, transparent 3.8px) 0 0 / 56px 12px round no-repeat,
+		radial-gradient(circle at 37.5% 8px, #e8a83a 0 3.2px, transparent 3.8px) 0 0 / 56px 12px round no-repeat,
+		radial-gradient(circle at 62.5% 8px, #7cc2ba 0 3.2px, transparent 3.8px) 0 0 / 56px 12px round no-repeat,
+		radial-gradient(circle at 87.5% 8px, #f3e7cf 0 3.2px, transparent 3.8px) 0 0 / 56px 12px round no-repeat,
+		linear-gradient(transparent 4px, rgb(43 29 20 / 0.9) 4px 5.5px, transparent 5.5px) center / calc(100% - 14px) 12px no-repeat;
 	animation: twinkle 2.4s ease-in-out infinite alternate;
 	z-index: 1;
 }
