@@ -1,5 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import { couplesFor, drawUnits, exchangeFor, unitsOf } from '#lib/server/santa.ts';
+import { autoPair } from '#lib/server/partners.ts';
 import { later, notify } from '#lib/server/push.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -149,6 +150,8 @@ export const actions: Actions = {
 		if (x.drawn_at) return fail(400, { error: 'Names are already drawn. Reopen it first.' });
 		const on = (await request.formData()).get('on') === '1';
 		await locals.db.prepare('UPDATE exchanges SET couples = ? WHERE id = ?').bind(on ? 1 : 0, x.id).run();
+		// Partners linked on their Family pages pair up by themselves.
+		if (on) await autoPair(locals.db, x.id);
 		return { couples: on };
 	},
 	/** Pair two people up as a couple (each leaves any couple they were in). */

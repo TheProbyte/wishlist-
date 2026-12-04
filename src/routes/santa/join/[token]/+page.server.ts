@@ -1,4 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
+import { autoPair } from '#lib/server/partners.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 async function exchangeByToken(db: D1Database, token: string) {
@@ -27,6 +28,8 @@ export const actions: Actions = {
 		const x = await exchangeByToken(locals.db, params.token);
 		if (x.drawn_at) error(400, 'Names have already been drawn for this one.');
 		await locals.db.prepare('INSERT OR IGNORE INTO exchange_members (exchange_id, user_id) VALUES (?, ?)').bind(x.id, locals.user.id).run();
+		// In couples, you and your linked partner pair up by yourselves once you're both in.
+		await autoPair(locals.db, x.id);
 		redirect(303, `/santa/${x.id}`);
 	}
 };

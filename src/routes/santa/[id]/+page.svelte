@@ -206,7 +206,7 @@
 		<div class="flex items-start gap-4">
 			<div class="min-w-0 flex-1">
 				<h2 class="font-bold">Couples give to couples</h2>
-				<p class="mt-1 text-sm text-fg-muted">Each couple draws another couple, and both of you see the same slip. The budget is per couple.</p>
+				<p class="mt-1 text-sm text-fg-muted">Each couple draws another couple, and both of you see the same slip. The budget is per couple. Partners linked on their Family page pair up by themselves.</p>
 			</div>
 			<form method="POST" action="?/couples" use:enhance class="shrink-0">
 				<input type="hidden" name="on" value={data.exchange.couples ? '0' : '1'} />

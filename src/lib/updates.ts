@@ -15,6 +15,14 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 2,
+		date: '2026-12-04',
+		notes: [
+			'Add your partner on your Family page (You → Family). Once they say yes, couples Secret Santas pair you two up by themselves.',
+			'Paste an Amazon wish list or registry (or an Elfster list) into your couple’s ideas and pick which gifts to add.'
+		]
+	},
+	{
 		id: 1,
 		date: '2026-12-02',
 		notes: [

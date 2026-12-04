@@ -53,7 +53,7 @@
 		{:else}
 			<span class="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-cocoa-950 text-teal-300"><Icon name="teddy" size={22} /></span>
 		{/if}
-		<span class="min-w-0 flex-1"><span class="block font-bold">Family</span><span class="block truncate text-sm text-fg-muted">{data.kids.length ? data.kids.map((k) => k.name).join(', ') : 'Wish lists for your kids'}</span></span>
+		<span class="min-w-0 flex-1"><span class="block font-bold">Family</span><span class="block truncate text-sm text-fg-muted">{data.kids.length ? data.kids.map((k) => k.name).join(', ') : 'Your partner, and wish lists for your kids'}</span></span>
 		<Icon name="chevron-right" size={18} class="shrink-0" />
 	</a>
 	<a href="/me/look" class="card {rise} flex items-center gap-3 p-4 transition active:translate-y-0.5" style="--i: 2">
