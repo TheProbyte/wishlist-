@@ -381,3 +381,18 @@ test('Elfster: a public wish list comes in with shop links, photos and prices', 
 	const priv = await importElfsterList('https://www.elfster.com/w/someone/secret', (async () => new Response('{}', { status: 403 })) as unknown as typeof fetch);
 	assert.deepEqual([priv.items.length, priv.blocked], [0, true]);
 });
+
+test('Amazon: every kind of list is read as a list, products are not', async () => {
+	const { isAmazonWishlist } = await import('../src/lib/server/importer.ts');
+	for (const link of [
+		'https://www.amazon.com/hz/wishlist/ls/3ABCDEF?ref_=wl_share',
+		'https://www.amazon.com/registries/gl/guest-view/EXAMPLE0REGISTRY',
+		'https://www.amazon.com/baby-reg/someone-december-2026/EXAMPLE1BABY',
+		'https://www.amazon.com/wedding/share/someone-and-someone',
+		'https://www.amazon.com/gp/registry/wishlist/EXAMPLE2',
+		'https://www.amazon.com/gp/aw/ls?lid=EXAMPLE3'
+	])
+		assert.ok(isAmazonWishlist(new URL(link)), link);
+	for (const link of ['https://www.amazon.com/dp/B08N5WRWNW', 'https://www.amazon.com/Echo-Dot/dp/B08N5WRWNW?th=1', 'https://www.target.com/registry/abc'])
+		assert.ok(!isAmazonWishlist(new URL(link)), link);
+});

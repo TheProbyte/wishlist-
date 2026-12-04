@@ -15,6 +15,11 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 3,
+		date: '2026-12-04',
+		notes: ['Paste any Amazon list wherever you paste a link (wish lists, gift lists, baby and wedding registries) and pick which gifts to add. Pasted inside one of your lists, they go on that list too.']
+	},
+	{
 		id: 2,
 		date: '2026-12-04',
 		notes: [

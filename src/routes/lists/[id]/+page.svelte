@@ -328,7 +328,8 @@
 				editorOpen = false;
 				importing = false;
 				link = '';
-				return void goto(`/add?url=${encodeURIComponent(value)}`);
+				// From inside an occasion list, its gifts go on this list too.
+				return void goto(`/add?url=${encodeURIComponent(value)}${data.list.kind === 'list' ? `&list=${encodeURIComponent(data.list.id)}` : ''}`);
 			}
 			if (r.duplicate && alreadyHave({ id: r.duplicate.id, key: giftKey(r.url) })) return;
 			draft = {

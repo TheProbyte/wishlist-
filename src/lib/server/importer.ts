@@ -754,7 +754,8 @@ export async function importWithHint(hint: ImportHint, fetchGaps = true): Promis
 export function isAmazonWishlist(url: URL): boolean {
 	return (
 		isAmazon(url) &&
-		(/\/(hz\/wishlist|gp\/registry|registries|gp\/aw\/ls|wishlist)\b/i.test(url.pathname) || url.searchParams.has('lid'))
+		// Wish lists, gift lists, and baby and wedding registries.
+		(/\/(hz\/wishlist|gp\/registry|registries|registry|baby-reg|wedding|gp\/aw\/ls|wishlist)\b/i.test(url.pathname) || url.searchParams.has('lid'))
 	);
 }
 

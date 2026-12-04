@@ -108,6 +108,13 @@
 			editorOpen = true;
 			return;
 		}
+		// Pasted inside one of your lists: whatever's imported goes on that list too.
+		const fromList = params.get('list');
+		const owner = fromList ? data.scopes.find((sc) => sc.lists.some((l) => l.id === fromList)) : null;
+		if (owner && fromList) {
+			scopeId = owner.id;
+			importLists = [fromList];
+		}
 		// From a pasted link or the share menu.
 		const url = firstUrl(params.get('url')) ?? firstUrl(params.get('text')) ?? (params.get('url') || null);
 		fallbackTitle = sharedName(params);
