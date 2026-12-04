@@ -38,6 +38,21 @@
 		}
 		return out;
 	});
+	// A pasted wish list or registry: its gifts, to pick from (all ticked but the ones already here).
+	type Found = { title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; already: boolean };
+	let found = $state<(Found & { pick: boolean })[]>([]);
+	let foundFrom = $state('');
+	let foundOpen = $state(false);
+	let foundBusy = $state(false);
+	$effect(() => {
+		const f = form as { found?: Found[]; foundFrom?: string } | null;
+		if (!f?.found) return;
+		found = f.found.map((g) => ({ ...g, pick: !g.already }));
+		foundFrom = f.foundFrom ?? '';
+		foundOpen = true;
+		what = '';
+	});
+	const foundPicked = $derived(found.filter((g) => g.pick));
 	function togglePick(id: string) {
 		picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
 	}
@@ -76,7 +91,7 @@
 	<label class="block">
 		<span class="label">Add an idea</span>
 		<div class="flex gap-2">
-			<input class="field" name="what" bind:value={what} maxlength="2000" placeholder="Paste a link, or type an idea" autocomplete="off" />
+			<input class="field" name="what" bind:value={what} maxlength="2000" placeholder="Paste a link or wish list, or type an idea" autocomplete="off" />
 			<button class="btn-primary shrink-0" disabled={adding || !what.trim()}>{adding ? 'Adding…' : 'Add'}</button>
 		</div>
 	</label>
@@ -137,6 +152,45 @@
 		<div class="flex justify-end gap-2">
 			<button type="button" class="btn-quiet" onclick={() => (editOpen = false)}>Cancel</button>
 			<button form="idea-edit" class="btn-primary">Save</button>
+		</div>
+	{/snippet}
+</Modal>
+
+<!-- A wish list or registry that was pasted in: tick what to add. -->
+<Modal bind:open={foundOpen} title="Found {found.length} {found.length === 1 ? 'gift' : 'gifts'}">
+	<form
+		id="pick-found"
+		method="POST"
+		action="?/addMany"
+		use:enhance={() => {
+			foundBusy = true;
+			return async ({ result, update }) => {
+				await update({ reset: false });
+				foundBusy = false;
+				if (result.type === 'success') foundOpen = false;
+			};
+		}}
+	>
+		<input type="hidden" name="items" value={JSON.stringify(foundPicked.map(({ pick: _p, already: _a, ...g }) => g))} />
+		<p class="mb-4 text-sm text-fg-muted">From that {foundFrom} list. Untick any you don’t both want.</p>
+		<div class="space-y-2">
+			{#each found as g, i (i)}
+				<label class="relative flex items-center gap-3 rounded-[14px] p-2 ring-3 transition {g.already ? 'opacity-50' : 'cursor-pointer'} {g.pick ? 'bg-cocoa-800 ring-mustard-400' : 'bg-cocoa-850 ring-transparent'}">
+					<input type="checkbox" class="sr-only" checked={g.pick} disabled={g.already} onchange={() => (g.pick = !g.pick)} />
+					<ProductImage src={g.image_url} alt={g.title} size={96} seed={g.url ?? g.title} class="h-12 w-12 shrink-0 rounded-[10px]" />
+					<span class="min-w-0 flex-1">
+						<span class="line-clamp-2 text-sm font-bold leading-snug">{g.title}</span>
+						<span class="block text-xs text-fg-faint">{g.already ? 'Already on here' : g.price_cents != null ? formatPrice(g.price_cents, g.currency) : ''}</span>
+					</span>
+					<span class="grid h-7 w-7 shrink-0 place-items-center rounded-full {g.pick ? 'bg-mustard-400 text-cocoa-950' : 'bg-cocoa-700 text-transparent'}"><Icon name="check" size={15} /></span>
+				</label>
+			{/each}
+		</div>
+	</form>
+	{#snippet footer()}
+		<div class="flex justify-end gap-2">
+			<button type="button" class="btn-quiet" onclick={() => (foundOpen = false)}>Cancel</button>
+			<button form="pick-found" class="btn-primary" disabled={!foundPicked.length || foundBusy}>{foundBusy ? 'Adding…' : foundPicked.length ? `Add ${foundPicked.length}` : 'Pick some'}</button>
 		</div>
 	{/snippet}
 </Modal>

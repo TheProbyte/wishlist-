@@ -1,6 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import { newId } from '#lib/server/db.ts';
-import { importProduct, normaliseUrl, parsePrice } from '#lib/server/importer.ts';
+import { importAmazonWishlist, importElfsterList, importProduct, importWithHint, isAmazonWishlist, isElfsterList, normaliseUrl, parsePrice, resolveShortLink } from '#lib/server/importer.ts';
 import { couplesFor, exchangeFor } from '#lib/server/santa.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -63,6 +63,37 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	};
 };
 
+/** A pasted wish list or registry: read its gifts and hand them back to pick from. */
+async function listToPick(link: URL, exchangeId: string, pair: [string, string], db: D1Database) {
+	const elfster = isElfsterList(link);
+	const { items, blocked } = elfster ? await importElfsterList(link.toString()) : await importAmazonWishlist(link.toString());
+	if (!items.length)
+		return fail(400, {
+			error: elfster
+				? 'Couldn’t find any gifts on that Elfster list. Check it has gifts on it and is set to Public.'
+				: blocked
+					? 'Amazon wouldn’t show that list to our server. Add it to your own wish list with the “Add to The Giver” bookmark (it reads the list on your screen), then use Add from your list here.'
+					: 'Couldn’t find any gifts on that list. If it’s set to Public, Amazon is probably hiding it from servers: add it to your own list with the bookmark, then use Add from your list here.'
+		});
+	const read = await Promise.all(items.slice(0, MAX_IDEAS).map((h) => importWithHint(h, false)));
+	const { results: have } = await db.prepare('SELECT title, url FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(exchangeId, pair[0], pair[1]).all<{ title: string; url: string | null }>();
+	const seen = new Set(have.flatMap((h) => [h.url, h.title.toLowerCase()]).filter(Boolean));
+	return {
+		foundFrom: elfster ? 'Elfster' : 'Amazon',
+		found: read
+			.filter((r) => r.title)
+			.map((r) => ({
+				title: r.title!,
+				url: r.url || null,
+				image_url: r.image_url,
+				price_cents: r.price_cents,
+				currency: r.currency,
+				store: r.store,
+				already: seen.has(r.title!.toLowerCase()) || (!!r.url && seen.has(r.url))
+			}))
+	};
+}
+
 export const actions: Actions = {
 	/** A link (read like any gift: name, photo, price) or just an idea in words. */
 	add: async ({ request, locals, params }) => {
@@ -72,7 +103,10 @@ export const actions: Actions = {
 		if (!what) return fail(400, { error: 'Paste a link or write an idea.' });
 		const count = await locals.db.prepare('SELECT COUNT(*) AS n FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).first<{ n: number }>();
 		if ((count?.n ?? 0) >= MAX_IDEAS) return fail(400, { error: 'That’s plenty of ideas! Remove one to add another.' });
-		const link = /^https?:\/\//i.test(what) || /^www\./i.test(what) ? normaliseUrl(what) : null;
+		// Short links from the Amazon app (a.co/…) only show what they are once followed.
+		const link = /^https?:\/\//i.test(what) || /^www\./i.test(what) ? normaliseUrl(await resolveShortLink(what.slice(0, 2000))) : null;
+		// A whole wish list or registry (Amazon or Elfster): offer its gifts to pick from.
+		if (link && (isAmazonWishlist(link) || isElfsterList(link))) return listToPick(link, x.id, pair, locals.db);
 		const read = link ? await importProduct(link.toString()) : null;
 		const title = (read?.title ?? (link ? null : what))?.slice(0, 200);
 		if (!title) return fail(400, { error: 'Couldn’t read that link. Type what it is instead, or add it with a name.' });
@@ -90,6 +124,43 @@ export const actions: Actions = {
 			)
 			.run();
 		return { added: true, notice: read && !read.ok ? 'Added. The shop didn’t share everything, so tap it to fill in the price.' : null };
+	},
+	/** The gifts picked from a wish list or registry that was pasted in. */
+	addMany: async ({ request, locals, params }) => {
+		const { x, pair } = await ourCouple(locals, params.id);
+		let picked: unknown;
+		try {
+			picked = JSON.parse(String((await request.formData()).get('items') ?? '[]'));
+		} catch {
+			picked = [];
+		}
+		const gifts = (Array.isArray(picked) ? picked : [])
+			.filter((g): g is Record<string, unknown> => !!g && typeof g === 'object' && typeof g.title === 'string' && !!g.title.trim())
+			.slice(0, MAX_IDEAS)
+			.map((g) => ({
+				title: String(g.title).trim().slice(0, 200),
+				url: typeof g.url === 'string' && normaliseUrl(g.url) ? g.url.slice(0, 2000) : null,
+				image_url: typeof g.image_url === 'string' && /^https:\/\//.test(g.image_url) ? g.image_url.slice(0, 2000) : null,
+				price_cents: typeof g.price_cents === 'number' && Number.isFinite(g.price_cents) ? Math.max(0, Math.round(g.price_cents)) : null,
+				currency: typeof g.currency === 'string' && /^[A-Z]{3}$/.test(g.currency) ? g.currency : null,
+				store: typeof g.store === 'string' ? g.store.slice(0, 60) : null
+			}));
+		if (!gifts.length) return fail(400, { error: 'Pick a gift or two first.' });
+		const { results: have } = await locals.db.prepare('SELECT title, url FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).all<{ title: string; url: string | null }>();
+		const seen = new Set(have.flatMap((h) => [h.url, h.title.toLowerCase()]).filter(Boolean));
+		const adding = gifts.filter((g) => !seen.has(g.title.toLowerCase()) && !(g.url && seen.has(g.url))).slice(0, Math.max(0, MAX_IDEAS - have.length));
+		if (adding.length)
+			await locals.db.batch(
+				adding.map((g) =>
+					locals.db
+						.prepare(
+							`INSERT INTO couple_ideas (id, exchange_id, a, b, title, url, image_url, price_cents, currency, store, added_by)
+							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+						)
+						.bind(newId('cid'), x.id, pair[0], pair[1], g.title, g.url, g.image_url, g.price_cents, g.currency ?? (g.price_cents != null ? 'USD' : null), g.store, locals.user.id)
+				)
+			);
+		return { addedMany: adding.length, notice: adding.length < gifts.length ? 'Some were already on here (or that’s plenty of ideas), so they weren’t added twice.' : null };
 	},
 	/** Gifts from your own wish list (or your kids'), linked so they're taken in both places at once. */
 	addFromList: async ({ request, locals, params }) => {
