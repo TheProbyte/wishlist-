@@ -15,6 +15,11 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 7,
+		date: '2026-12-04',
+		notes: ['On someone’s list, “Most wanted” now always shows their own top three. If one’s taken it stays there, marked taken, instead of the next gift moving up.']
+	},
+	{
 		id: 6,
 		date: '2026-12-04',
 		notes: ['Secret Santa cards on the Lists tab have a new Santa hat, and the Christmas lights on your shelves now end on a whole bulb.']

@@ -47,6 +47,8 @@
 	const ourGiver = (i: GiverItem) => i.oursBy?.split(' ')[0] || 'Your partner';
 	const splittable = (i: GiverItem) => i.price_cents != null && i.price_cents >= SPLIT_FROM && i.quantity === 1 && i.claimed === 0;
 	const left = (i: GiverItem) => Math.max(0, (i.price_cents ?? 0) - i.chipped);
+	// How many of their top three are spoken for (by anyone, you included).
+	const laneTaken = $derived(preview ? 0 : lane.filter((i) => isTaken(i) || i.mine > 0 || i.myChip > 0 || i.ours > 0).length);
 
 	// Chipping in: how much, with quick picks that split what's left.
 	let chipId = $state<string | null>(null);
@@ -174,17 +176,26 @@
 {#if lane.length}
 	<!-- Most wanted: their top few, big, first. -->
 	<section class="mb-5" aria-label="Most wanted">
-		<h2 class="mb-2.5 flex items-center gap-2 text-sm font-bold text-fg-faint"><Icon name="heart" size={15} class="text-rust-300" />Most wanted</h2>
+		<h2 class="mb-2.5 flex items-center gap-2 text-sm font-bold text-fg-faint">
+			<Icon name="heart" size={15} class="text-rust-300" />Most wanted
+			{#if laneTaken}<span class="font-normal">· {laneTaken === lane.length ? (lane.length === 1 ? 'taken' : `all ${lane.length === 3 ? 'three' : 'two'} taken`) : `${laneTaken} taken`}</span>{/if}
+		</h2>
 		<div class="no-scrollbar -mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0" data-no-swipe>
 			{#each lane as item, k (item.id)}
 				<button class="gift-hover card relative w-[58%] shrink-0 snap-start overflow-hidden text-left sm:w-auto {isTaken(item) ? 'opacity-50' : ''}" onclick={() => openDetail(item.id)}>
 					<ProductImage src={item.image_url} alt={item.title} size={360} icon={catIcon(item.category_id)} seed={item.id} class="aspect-[4/3] w-full" />
 					<Rosette place={(k + 1) as 1 | 2 | 3} size={40} class="absolute top-2 left-2 -rotate-6" />
+					{#if !preview}
+						{#if item.mine > 0}<Sticker tone="teal" tilt={4} class="absolute top-3 right-2.5">You’re getting this</Sticker>
+						{:else if item.ours > 0}<Sticker tone="teal" tilt={4} class="absolute top-3 right-2.5">You two are getting this</Sticker>
+						{:else if item.myChip > 0}<Sticker tone="teal" tilt={4} class="absolute top-3 right-2.5">You’re chipping in</Sticker>
+						{:else if isTaken(item)}<Sticker tone="cocoa" tilt={4} class="absolute top-3 right-2.5">Taken</Sticker>{/if}
+					{/if}
 					<span class="block p-3">
 						<span class="line-clamp-1 font-bold">{item.title}</span>
 						<span class="mt-0.5 flex items-center justify-between gap-2 text-sm">
 							<span class="font-bold text-mustard-400 tabular-nums">{formatPrice(item.price_cents, item.currency) || '—'}</span>
-							{#if item.mine > 0 || item.myChip > 0 || item.ours > 0}<span class="text-xs font-bold text-teal-300">Yours</span>{:else if isTaken(item)}<span class="text-xs font-bold text-fg-faint">Taken</span>{/if}
+							{#if item.rating}<Stars value={item.rating} size={12} />{/if}
 						</span>
 					</span>
 				</button>

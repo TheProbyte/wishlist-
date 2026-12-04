@@ -178,9 +178,10 @@
 	const takenCount = $derived(items.filter(takenByOthers).length);
 	// Everything spoken for (yours too), for the count at the top.
 	const spokenFor = $derived(items.filter((i) => i.claimed >= i.quantity || covered(i)).length);
-	// Most wanted: their top three still to give (or yours), big in a row above the rest, when
-	// nothing's filtered and the list is long enough for it to help.
-	const lane = $derived(category === 'all' && price === 'any' && store === null && order.sort === 'rank' && items.length >= 6 ? items.filter((i) => !takenByOthers(i) && (preview || (i.mine === 0 && i.myChip === 0 && i.ours === 0))).slice(0, 3) : []);
+	// Most wanted: their own top three, big in a row above the rest, when nothing's filtered and
+	// the list is long enough for it to help. Always the three they chose: one that's taken stays
+	// here, marked taken, rather than the next one moving up and looking like their favourite.
+	const lane = $derived(category === 'all' && price === 'any' && store === null && order.sort === 'rank' && items.length >= 6 ? items.slice(0, 3) : []);
 	const rest = $derived(lane.length ? shown.filter((i) => !lane.includes(i)) : shown);
 </script>
 
