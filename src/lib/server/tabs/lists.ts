@@ -8,7 +8,28 @@ import type { RequestEvent } from '@sveltejs/kit';
 
 export const loadLists = async ({ locals }: RequestEvent) => {
 	const { db, user } = locals;
-	const [shelf, kids, upcoming, profile] = await Promise.all([wholeShelf(db, user.id), myKids(locals), comingUp(locals), myProfile(locals)]);
+	const [shelf, kids, upcoming, profile, { results: santas }] = await Promise.all([
+		wholeShelf(db, user.id),
+		myKids(locals),
+		comingUp(locals),
+		myProfile(locals),
+		// Secret Santas you're in that haven't been and gone: where you're up to (never who you
+		// have), and in couples, you two and your ideas together.
+		db
+			.prepare(
+				`SELECT e.id, e.name, e.exchange_date, e.drawn_at IS NOT NULL AS drawn, e.couples, me.seen_at IS NOT NULL AS seen,
+				        (SELECT COUNT(*) FROM exchange_members x WHERE x.exchange_id = e.id) AS members,
+				        CASE WHEN e.couples = 1 AND (SELECT x.partner_id FROM exchange_members x WHERE x.exchange_id = e.id AND x.user_id = me.partner_id) = me.user_id
+				             THEN me.partner_id END AS partner_id,
+				        p.name AS partner_name,
+				        (SELECT COUNT(*) FROM couple_ideas c WHERE c.exchange_id = e.id AND c.a = min(me.user_id, me.partner_id) AND c.b = max(me.user_id, me.partner_id)) AS ideas
+				 FROM exchange_members me JOIN exchanges e ON e.id = me.exchange_id LEFT JOIN users p ON p.id = me.partner_id
+				 WHERE me.user_id = ? AND (e.exchange_date IS NULL OR e.exchange_date >= date('now', '-1 day'))
+				 ORDER BY COALESCE(e.exchange_date, '9999-12-31'), e.created_at`
+			)
+			.bind(user.id)
+			.all<{ id: string; name: string; exchange_date: string | null; drawn: number; couples: number; seen: number; members: number; partner_id: string | null; partner_name: string | null; ideas: number }>()
+	]);
 	const [everything, kidSections] = await Promise.all([
 		shelf.master(),
 		Promise.all(kids.map(async (kid) => ({ kid: { id: kid.id, name: kid.name, birthday: kid.birthday }, everything: await shelf.master(kid.id), lists: shelf.lists(kid.id) })))
@@ -28,7 +49,19 @@ export const loadLists = async ({ locals }: RequestEvent) => {
 		.slice(0, 2)
 		.map((l) => ({ id: l.id, name: l.name, days: daysUntil(l.next_date)!, count: l.item_count, kid: kidSections.find((k) => k.lists.some((x) => x.id === l.id))?.kid.name ?? null }));
 
-	return { everything, lists, kids: kidSections, nextId: next?.id ?? null, next, reminders, friends, myBirthday: profile.birthday };
+	return {
+		everything,
+		lists,
+		kids: kidSections,
+		nextId: next?.id ?? null,
+		next,
+		reminders,
+		friends,
+		myBirthday: profile.birthday,
+		santas: santas.map((x) => ({ id: x.id, name: x.name, date: x.exchange_date, drawn: !!x.drawn, seen: !!x.seen, members: x.members, couples: !!x.couples, paired: !!x.partner_id })),
+		// Your couples lists, on the shelf with your own.
+		coupleLists: santas.filter((x) => x.partner_id).map((x) => ({ santaId: x.id, santa: x.name, partner: x.partner_name ?? 'your partner', ideas: x.ideas }))
+	};
 };
 
 export const listsActions = {

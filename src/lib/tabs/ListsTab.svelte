@@ -14,6 +14,7 @@
 	import ListForm from '#lib/components/ListForm.svelte';
 	import Present from '#lib/components/Present.svelte';
 	import ShelfItem from '#lib/components/ShelfItem.svelte';
+	import SantaHat from '#lib/components/SantaHat.svelte';
 	import Countdown from '#lib/components/Countdown.svelte';
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Icon from '#lib/components/Icon.svelte';
@@ -210,6 +211,19 @@
 	</a>
 {/each}
 
+{#each data.santas as x (x.id)}
+	<!-- A Secret Santa you're in: where it's up to (never who you have). -->
+	{@const status = !x.drawn ? `Waiting for names to be drawn · ${x.members} in` : !x.seen ? (x.couples ? `Names are drawn: open your slip to see which couple ${x.paired ? 'you two have' : 'you have'}` : 'Names are drawn: open your slip') : 'You’ve got your match: time to shop'}
+	<a href="/santa/{x.id}" class="card rise mb-3 flex items-center gap-3 p-2.5 pr-3 transition active:translate-y-0.5 {x.drawn && !x.seen ? 'ring-3 ring-mustard-400' : ''}">
+		<span class="grid h-12 w-14 shrink-0 place-items-center"><SantaHat size={54} slips={x.drawn ? 1 : 3} /></span>
+		<span class="min-w-0 flex-1">
+			<span class="block truncate text-[15px] font-bold"><span class="text-xs font-bold tracking-wider text-rust-300 uppercase">Secret Santa</span> {x.name}</span>
+			<span class="block text-[13px] leading-snug text-fg-muted">{status}{x.date ? ` · ${countdownLabel(x.date)}` : ''}</span>
+		</span>
+		<Icon name="chevron-right" size={18} class="shrink-0" />
+	</a>
+{/each}
+
 {#if arranging}
 	<!-- Arranging: a bar to finish, where the paste bar usually is. -->
 	<div class="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-[26rem]" transition:fly={{ y: 80, duration: dur(220), opacity: 1 }}>
@@ -234,6 +248,10 @@
 			transitionName="paper-{data.everything.id}"
 			big
 		/>
+		{#each data.coupleLists as c (c.santaId)}
+			<!-- Your couple's list in a couples Secret Santa: ideas for the two of you. -->
+			<ShelfItem href="/santa/{c.santaId}/ours" wrap="plaid" occasion="christmas" title="You & {c.partner.split(' ')[0]}" sub="Ideas for you two · {c.santa}" count={c.ideas} transitionName="paper-couple-{c.santaId}" />
+		{/each}
 		{#each placed(data.lists.filter((l) => !isHidden(`list:${l.id}`))) as list, i (list.id)}
 			<div class="grid" animate:flip={{ duration: dur(220) }}>
 			<ShelfItem arrange={arrangeFor(list.id)} href="/lists/{list.id}" wrap={wrapOf(list.id, list.wrap)} menu={listMenu(list.id, list.wrap, null, list.name)} occasion={list.occasion} title={list.name} {...listSub(list)} count={list.item_count} days={daysUntil(list.next_date)} transitionName="paper-{list.id}" index={i + 1} />
