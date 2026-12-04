@@ -1,5 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
-import { newId } from '#lib/server/db.ts';
+import { getCategories, newId, safeJson } from '#lib/server/db.ts';
+import { readItemForm } from '#lib/server/items.ts';
+import type { Item, Specific } from '#lib/types.ts';
 import { importAmazonWishlist, importElfsterList, importProduct, importWithHint, isAmazonWishlist, isElfsterList, normaliseUrl, parsePrice, resolveShortLink } from '#lib/server/importer.ts';
 import { couplesFor, exchangeFor } from '#lib/server/santa.ts';
 import type { Actions, PageServerLoad } from './$types';
@@ -28,22 +30,30 @@ const text = (v: FormDataEntryValue | null, max: number) => String(v ?? '').trim
 export const load: PageServerLoad = async ({ locals, params }) => {
 	const { x, pair } = await ourCouple(locals, params.id);
 	const partnerId = pair[0] === locals.user.id ? pair[1] : pair[0];
-	const [partner, { results: ideas }, { results: mine }] = await Promise.all([
+	const [partner, { results: rows }, { results: mine }, categories] = await Promise.all([
 		locals.db.prepare('SELECT id, name, avatar_url, sticker FROM users WHERE id = ?').bind(partnerId).first<{ id: string; name: string; avatar_url: string | null; sticker: string | null }>(),
 		// Never who's getting them, here or for gifts from your lists: that's only for the couple who
 		// drew you. Gifts from your lists show as they are on the list now.
 		locals.db
 			.prepare(
-				`SELECT c.id, c.item_id, COALESCE(g.title, c.title) AS title, COALESCE(g.url, c.url) AS url, COALESCE(g.image_url, c.image_url) AS image_url,
+				`SELECT c.id, c.item_id, c.created_at, c.note, c.specifics AS own_specifics,
+				        COALESCE(g.title, c.title) AS title, COALESCE(g.url, c.url) AS url, COALESCE(g.image_url, c.image_url) AS image_url,
 				        CASE WHEN g.id IS NULL THEN c.price_cents ELSE g.price_cents END AS price_cents, COALESCE(g.currency, c.currency) AS currency,
-				        COALESCE(g.store, c.store) AS store, c.note, u.name AS added_by, COALESCE(k.name, o.name) AS from_list
+				        COALESCE(g.store, c.store) AS store, COALESCE(g.description, c.description) AS description,
+				        CASE WHEN g.id IS NULL THEN c.category_id ELSE g.category_id END AS category_id,
+				        COALESCE(g.rating, c.rating, 0) AS rating, COALESCE(g.quantity, c.quantity, 1) AS quantity,
+				        g.list_id AS gift_list, l.owner_id AS gift_owner, u.name AS added_by, COALESCE(k.name, o.name) AS from_list
 				 FROM couple_ideas c LEFT JOIN users u ON u.id = c.added_by
 				 LEFT JOIN items g ON g.id = c.item_id LEFT JOIN lists l ON l.id = g.list_id
 				 LEFT JOIN users o ON o.id = l.owner_id LEFT JOIN kids k ON k.id = l.kid_id
 				 WHERE c.exchange_id = ? AND c.a = ? AND c.b = ? ORDER BY c.created_at`
 			)
 			.bind(x.id, pair[0], pair[1])
-			.all<{ id: string; item_id: string | null; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null; added_by: string | null; from_list: string | null }>(),
+			.all<{
+				id: string; item_id: string | null; created_at: number; note: string | null; own_specifics: string | null; title: string; url: string | null; image_url: string | null;
+				price_cents: number | null; currency: string | null; store: string | null; description: string | null; category_id: string | null; rating: number; quantity: number;
+				gift_list: string | null; gift_owner: string | null; added_by: string | null; from_list: string | null;
+			}>(),
 		// Your own gifts (and your kids'), to add from: just what they are, never who's getting them.
 		locals.db
 			.prepare(
@@ -52,13 +62,54 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 				 ORDER BY l.kid_id IS NOT NULL, k.created_at, g.rank, g.created_at`
 			)
 			.bind(locals.user.id)
-			.all<{ id: string; title: string; image_url: string | null; price_cents: number | null; currency: string | null; kid: string | null }>()
+			.all<{ id: string; title: string; image_url: string | null; price_cents: number | null; currency: string | null; kid: string | null }>(),
+		getCategories(locals.db, locals.user.id)
 	]);
+	// Details of gifts from your lists come from the list.
+	const linkedIds = rows.map((r) => r.item_id).filter((v): v is string => !!v);
+	const specs = linkedIds.length
+		? (
+				await locals.db
+					.prepare(`SELECT item_id, label, value FROM item_specifics WHERE item_id IN (${linkedIds.map(() => '?').join(',')}) ORDER BY position`)
+					.bind(...linkedIds)
+					.all<{ item_id: string; label: string; value: string }>()
+			).results
+		: [];
+	const ideas = rows.map((r, i) => ({
+		id: r.id,
+		list_id: 'couple',
+		category_id: r.category_id,
+		url: r.url,
+		store: r.store,
+		title: r.title,
+		description: r.description,
+		image_url: r.image_url,
+		price_cents: r.price_cents,
+		currency: r.currency,
+		availability: null,
+		rank: i,
+		rating: r.rating ?? 0,
+		quantity: r.quantity ?? 1,
+		note: r.note,
+		last_checked: null,
+		prev_price_cents: null,
+		price_dropped_at: null,
+		created_at: r.created_at,
+		updated_at: r.created_at,
+		specifics: r.item_id ? specs.filter((s) => s.item_id === r.item_id).map(({ label, value }) => ({ label, value })) : safeJson<Specific[]>(r.own_specifics, []),
+		lists: [],
+		// From someone's own list: changed there (yours open straight in your list's editor).
+		item_id: r.item_id,
+		from_list: r.item_id ? r.from_list : null,
+		edit_href: r.item_id && r.gift_owner === locals.user.id && r.gift_list ? `/lists/${r.gift_list}?open=gift:${r.item_id}` : null,
+		added_by: r.added_by
+	})) satisfies (Item & Record<string, unknown>)[];
 	const linked = new Set(ideas.map((i) => i.item_id).filter(Boolean));
 	return {
 		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency, drawn: !!x.drawn_at },
 		partner,
 		ideas,
+		categories,
 		mine: mine.map((g) => ({ ...g, added: linked.has(g.id) }))
 	};
 };
@@ -124,6 +175,43 @@ export const actions: Actions = {
 			)
 			.run();
 		return { added: true, notice: read && !read.ok ? 'Added. The shop didn’t share everything, so tap it to fill in the price.' : null };
+	},
+	/** From the gift editor (the same one as your own lists): a new idea, or changes to one. */
+	saveItem: async ({ request, locals, params }) => {
+		const { x, pair } = await ourCouple(locals, params.id);
+		const { item, error: problem } = readItemForm(await request.formData());
+		if (!item) return fail(400, { error: problem ?? 'Couldn’t save that.' });
+		const fields = [item.title, item.url, item.image_url, item.price_cents, item.currency, item.store, item.category_id, item.rating, item.quantity, item.note, item.description, item.specifics.length ? JSON.stringify(item.specifics) : null];
+		if (item.id) {
+			// Gifts from someone's own list are changed on that list, not here.
+			const r = await locals.db
+				.prepare(
+					`UPDATE couple_ideas SET title = ?, url = ?, image_url = ?, price_cents = ?, currency = ?, store = ?, category_id = ?, rating = ?, quantity = ?, note = ?, description = ?, specifics = ?
+					 WHERE id = ? AND exchange_id = ? AND a = ? AND b = ? AND item_id IS NULL`
+				)
+				.bind(...fields, item.id, x.id, pair[0], pair[1])
+				.run();
+			if (!r.meta.changes) return fail(404, { error: 'That idea isn’t here any more.' });
+			return { saved: item.id };
+		}
+		const count = await locals.db.prepare('SELECT COUNT(*) AS n FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).first<{ n: number }>();
+		if ((count?.n ?? 0) >= MAX_IDEAS) return fail(400, { error: 'That’s plenty of ideas! Remove one to add another.' });
+		const id = newId('cid');
+		await locals.db
+			.prepare(
+				`INSERT INTO couple_ideas (title, url, image_url, price_cents, currency, store, category_id, rating, quantity, note, description, specifics, id, exchange_id, a, b, added_by)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			)
+			.bind(...fields, id, x.id, pair[0], pair[1], locals.user.id)
+			.run();
+		return { saved: id };
+	},
+	rate: async ({ request, locals, params }) => {
+		const { x, pair } = await ourCouple(locals, params.id);
+		const form = await request.formData();
+		const rating = Math.max(0, Math.min(5, Number(form.get('rating')) || 0));
+		await locals.db.prepare('UPDATE couple_ideas SET rating = ? WHERE id = ? AND exchange_id = ? AND a = ? AND b = ? AND item_id IS NULL').bind(rating, String(form.get('id')), x.id, pair[0], pair[1]).run();
+		return { rated: true };
 	},
 	/** The gifts picked from a wish list or registry that was pasted in. */
 	addMany: async ({ request, locals, params }) => {

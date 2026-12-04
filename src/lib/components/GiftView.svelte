@@ -18,16 +18,20 @@
 		position,
 		lists,
 		onedit,
+		editLabel = 'Edit',
 		onrate,
 		onclose
 	}: {
 		item: Item;
 		category?: Category;
 		position?: number;
-		/** Names of the occasion lists it's on (it's always in Everything). */
-		lists: string[];
-		onedit: () => void;
-		onrate: (rating: number) => void;
+		/** Names of the occasion lists it's on (it's always in Everything). Left out where lists don't apply (a shared list). */
+		lists?: string[];
+		/** Left out when it can't be changed from here (it's someone else's). */
+		onedit?: () => void;
+		editLabel?: string;
+		/** Left out to show the hearts without changing them. */
+		onrate?: (rating: number) => void;
 		/** Shown as a close button (the side panel; the sheet has its own). */
 		onclose?: () => void;
 	} = $props();
@@ -83,13 +87,15 @@
 		</dl>
 	{/if}
 
-	<div>
-		<p class="mb-1.5 text-xs font-bold text-fg-faint">On</p>
-		<div class="flex flex-wrap gap-1.5">
-			<span class="pill bg-mustard-400/20 text-mustard-300"><Icon name="gift" size={12} />Everything</span>
-			{#each lists as name (name)}<span class="pill">{name}</span>{/each}
+	{#if lists}
+		<div>
+			<p class="mb-1.5 text-xs font-bold text-fg-faint">On</p>
+			<div class="flex flex-wrap gap-1.5">
+				<span class="pill bg-mustard-400/20 text-mustard-300"><Icon name="gift" size={12} />Everything</span>
+				{#each lists as name (name)}<span class="pill">{name}</span>{/each}
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	{#if about}
 		<details class="group rounded-[14px] bg-cocoa-850 px-4 py-3">
@@ -99,7 +105,7 @@
 	{/if}
 
 	<div class="flex flex-wrap gap-2">
-		<button class="btn-primary flex-1" onclick={onedit}><Icon name="tag" size={17} />Edit</button>
+		{#if onedit}<button class="btn-primary flex-1" onclick={onedit}><Icon name="tag" size={17} />{editLabel}</button>{/if}
 		{#if item.url}
 			<a href={item.url} target="_blank" rel="noopener noreferrer" class="btn-ghost flex-1">{item.store ?? 'Shop'}<Icon name="external" size={15} /></a>
 		{/if}

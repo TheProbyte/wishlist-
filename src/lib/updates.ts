@@ -15,6 +15,11 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 5,
+		date: '2026-12-04',
+		notes: ['Your couple’s shared list now looks and works like your own lists: photo cards or rows, the same gift editor, hearts, details and links. A “Shared list” tag shows it’s the two of yours.']
+	},
+	{
 		id: 4,
 		date: '2026-12-04',
 		notes: ['Your Secret Santas show on the Lists tab while they’re on, with where things are up to. In a couples one, your ideas together sit on your shelf next to Everything.']

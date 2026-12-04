@@ -636,6 +636,11 @@
 			if (want === 'settings') {
 				settingsOpen = true;
 			} else if (want === 'share') shareOpen = true;
+			// From a shared list ("Edit on your list"): straight into this gift's editor.
+			else if (want.startsWith('gift:')) {
+				const gift = all.find((i) => i.id === want.slice(5));
+				if (gift) edit(gift);
+			}
 			const url = new URL(location.href);
 			url.searchParams.delete('open');
 			replaceState(url, page.state);

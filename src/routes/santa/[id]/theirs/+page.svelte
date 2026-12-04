@@ -3,6 +3,7 @@
 	import Avatar from '#lib/components/Avatar.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ProductImage from '#lib/components/ProductImage.svelte';
+	import Stars from '#lib/components/Stars.svelte';
 	import { formatPrice } from '#lib/format.ts';
 	import type { PageProps } from './$types';
 
@@ -41,6 +42,8 @@
 							{#if idea.url}<a href={idea.url} target="_blank" rel="noopener noreferrer" class="inline-flex min-h-8 items-center gap-1 font-bold hover:text-teal-300">{idea.store ?? 'See it'}<Icon name="external" size={11} /></a>{/if}
 							{#if idea.from_list}<span class="font-bold text-teal-300">Also on {idea.from_list.split(' ')[0]}’s list</span>{/if}
 						</p>
+						{#if idea.rating}<span class="mt-0.5 flex"><Stars value={idea.rating} size={13} /></span>{/if}
+						{#if idea.specifics.length}<p class="mt-0.5 text-xs text-fg-muted">{idea.specifics.map((sp) => `${sp.label}: ${sp.value}`).join(' · ')}</p>{/if}
 						{#if idea.note}<p class="line-clamp-2 text-xs text-fg-muted italic">“{idea.note}”</p>{/if}
 					</div>
 				</div>

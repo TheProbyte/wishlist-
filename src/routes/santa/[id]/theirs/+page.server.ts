@@ -1,6 +1,8 @@
 import { error, fail } from '@sveltejs/kit';
+import { safeJson } from '#lib/server/db.ts';
 import { claim, unclaim } from '#lib/server/giving.ts';
 import { couplesFor, exchangeFor } from '#lib/server/santa.ts';
+import type { Specific } from '#lib/types.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
@@ -28,7 +30,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			.prepare(
 				`SELECT c.id, c.item_id, COALESCE(g.title, c.title) AS title, COALESCE(g.url, c.url) AS url, COALESCE(g.image_url, c.image_url) AS image_url,
 				        CASE WHEN g.id IS NULL THEN c.price_cents ELSE g.price_cents END AS price_cents, COALESCE(g.currency, c.currency) AS currency,
-				        COALESCE(g.store, c.store) AS store, c.note, c.claimed_by, u.name AS claimer,
+				        COALESCE(g.store, c.store) AS store, c.note, c.claimed_by, c.specifics AS own_specifics, COALESCE(g.rating, c.rating, 0) AS rating, u.name AS claimer,
 				        COALESCE(k.name, o.name) AS from_list, g.quantity,
 				        (SELECT COALESCE(SUM(x.quantity), 0) FROM claims x WHERE x.item_id = g.id) AS gift_claimed,
 				        (SELECT COALESCE(SUM(y.amount_cents), 0) FROM contributions y WHERE y.item_id = g.id) AS gift_chipped,
@@ -42,16 +44,28 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			.bind(...us, ...us, x.id, pair[0], pair[1])
 			.all<{
 				id: string; item_id: string | null; title: string; url: string | null; image_url: string | null; price_cents: number | null; currency: string | null; store: string | null; note: string | null;
-				claimed_by: string | null; claimer: string | null; from_list: string | null; quantity: number | null; gift_claimed: number; gift_chipped: number; gift_ours: string | null; gift_ours_name: string | null;
+				claimed_by: string | null; own_specifics: string | null; rating: number; claimer: string | null; from_list: string | null; quantity: number | null; gift_claimed: number; gift_chipped: number; gift_ours: string | null; gift_ours_name: string | null;
 			}>()
 	]);
+	// Sizes and the like: what they wrote here, or for gifts from their lists, what's on the list.
+	const linkedIds = ideas.map((i) => i.item_id).filter((v): v is string => !!v);
+	const specs = linkedIds.length
+		? (
+				await locals.db
+					.prepare(`SELECT item_id, label, value FROM item_specifics WHERE item_id IN (${linkedIds.map(() => '?').join(',')}) ORDER BY position`)
+					.bind(...linkedIds)
+					.all<{ item_id: string; label: string; value: string }>()
+			).results
+		: [];
 	const first = (name: string | null) => name?.split(' ')[0] ?? null;
 	return {
 		exchange: { id: x.id, name: x.name, budget_cents: x.budget_cents, currency: x.currency },
 		couple,
 		together: us.length > 1,
 		ideas: ideas.map((i) => {
-			const base = { id: i.id, item_id: i.item_id, title: i.title, url: i.url, image_url: i.image_url, price_cents: i.price_cents, currency: i.currency, store: i.store, note: i.note, from_list: i.item_id ? i.from_list : null };
+			const base = { id: i.id, item_id: i.item_id, title: i.title, url: i.url, image_url: i.image_url, price_cents: i.price_cents, currency: i.currency, store: i.store, note: i.note, from_list: i.item_id ? i.from_list : null,
+				rating: i.rating ?? 0,
+				specifics: i.item_id ? specs.filter((s) => s.item_id === i.item_id).map(({ label, value }) => ({ label, value })) : safeJson<Specific[]>(i.own_specifics, []) };
 			if (!i.item_id) return { ...base, ours: !!i.claimed_by && us.includes(i.claimed_by), mineToUndo: !!i.claimed_by && us.includes(i.claimed_by), by: i.claimed_by === locals.user.id ? 'You' : first(i.claimer), taken: false, chipping: false };
 			// A gift from their list: yours if either of you is getting it; taken if someone else has it all.
 			const ours = !!i.gift_ours;
