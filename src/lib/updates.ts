@@ -15,6 +15,14 @@ export interface Update {
 
 export const UPDATES: Update[] = [
 	{
+		id: 9,
+		date: '2026-12-05',
+		notes: [
+			'Amazon wedding and baby registries import now: paste the link wherever you paste a link. Gifts that are already bought are left out.',
+			'The Add to The Giver bookmark works on registries too, and can put gifts on your shared couple list: pick “You & …” under Who’s it for. To get the new version, add the bookmark again from You → Tools.'
+		]
+	},
+	{
 		id: 8,
 		date: '2026-12-04',
 		notes: ['On your couple’s shared list you can pick several at once and delete them: hold a gift (or tap the tick box button), tap the others, then Delete. In rows, swipe one left to delete it. Undo puts them back.']

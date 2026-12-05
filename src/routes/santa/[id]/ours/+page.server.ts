@@ -1,9 +1,9 @@
-import { error, fail } from '@sveltejs/kit';
+import { fail } from '@sveltejs/kit';
 import { getCategories, newId, safeJson } from '#lib/server/db.ts';
 import { readItemForm } from '#lib/server/items.ts';
 import type { Item, Specific } from '#lib/types.ts';
 import { importAmazonWishlist, importElfsterList, importProduct, importWithHint, isAmazonWishlist, isElfsterList, normaliseUrl, parsePrice, resolveShortLink } from '#lib/server/importer.ts';
-import { couplesFor, exchangeFor } from '#lib/server/santa.ts';
+import { addCoupleIdeas, MAX_IDEAS, ourCouple, saveCoupleIdea } from '#lib/server/coupleIdeas.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
@@ -11,16 +11,6 @@ import type { Actions, PageServerLoad } from './$types';
  * for the kids. Either of you can add to it. Only the couple who drew you sees it, and you never
  * see which of these they're getting.
  */
-async function ourCouple(locals: App.Locals, id: string) {
-	if (!locals.authEnabled) error(404, 'Secret Santa needs Google sign-in.');
-	const x = await exchangeFor(locals.db, id, locals.user.id);
-	if (!x) error(404, 'That Secret Santa isn’t one you’re in.');
-	const { ours } = await couplesFor(locals.db, x.id, locals.user.id);
-	if (!x.couples || !ours) error(404, 'Ideas together are for couples in a couples Secret Santa. Ask the organiser to pair you up.');
-	return { x, pair: ours };
-}
-
-const MAX_IDEAS = 100;
 const price = (v: FormDataEntryValue | null) => {
 	const p = parsePrice(String(v ?? '').trim());
 	return p ? { cents: p.cents, currency: p.currency ?? 'USD' } : null;
@@ -178,33 +168,10 @@ export const actions: Actions = {
 	},
 	/** From the gift editor (the same one as your own lists): a new idea, or changes to one. */
 	saveItem: async ({ request, locals, params }) => {
-		const { x, pair } = await ourCouple(locals, params.id);
+		const couple = await ourCouple(locals, params.id);
 		const { item, error: problem } = readItemForm(await request.formData());
 		if (!item) return fail(400, { error: problem ?? 'Couldn’t save that.' });
-		const fields = [item.title, item.url, item.image_url, item.price_cents, item.currency, item.store, item.category_id, item.rating, item.quantity, item.note, item.description, item.specifics.length ? JSON.stringify(item.specifics) : null];
-		if (item.id) {
-			// Gifts from someone's own list are changed on that list, not here.
-			const r = await locals.db
-				.prepare(
-					`UPDATE couple_ideas SET title = ?, url = ?, image_url = ?, price_cents = ?, currency = ?, store = ?, category_id = ?, rating = ?, quantity = ?, note = ?, description = ?, specifics = ?
-					 WHERE id = ? AND exchange_id = ? AND a = ? AND b = ? AND item_id IS NULL`
-				)
-				.bind(...fields, item.id, x.id, pair[0], pair[1])
-				.run();
-			if (!r.meta.changes) return fail(404, { error: 'That idea isn’t here any more.' });
-			return { saved: item.id };
-		}
-		const count = await locals.db.prepare('SELECT COUNT(*) AS n FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).first<{ n: number }>();
-		if ((count?.n ?? 0) >= MAX_IDEAS) return fail(400, { error: 'That’s plenty of ideas! Remove one to add another.' });
-		const id = newId('cid');
-		await locals.db
-			.prepare(
-				`INSERT INTO couple_ideas (title, url, image_url, price_cents, currency, store, category_id, rating, quantity, note, description, specifics, id, exchange_id, a, b, added_by)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-			)
-			.bind(...fields, id, x.id, pair[0], pair[1], locals.user.id)
-			.run();
-		return { saved: id };
+		return saveCoupleIdea(locals, couple, item);
 	},
 	rate: async ({ request, locals, params }) => {
 		const { x, pair } = await ourCouple(locals, params.id);
@@ -215,40 +182,14 @@ export const actions: Actions = {
 	},
 	/** The gifts picked from a wish list or registry that was pasted in. */
 	addMany: async ({ request, locals, params }) => {
-		const { x, pair } = await ourCouple(locals, params.id);
+		const couple = await ourCouple(locals, params.id);
 		let picked: unknown;
 		try {
 			picked = JSON.parse(String((await request.formData()).get('items') ?? '[]'));
 		} catch {
 			picked = [];
 		}
-		const gifts = (Array.isArray(picked) ? picked : [])
-			.filter((g): g is Record<string, unknown> => !!g && typeof g === 'object' && typeof g.title === 'string' && !!g.title.trim())
-			.slice(0, MAX_IDEAS)
-			.map((g) => ({
-				title: String(g.title).trim().slice(0, 200),
-				url: typeof g.url === 'string' && normaliseUrl(g.url) ? g.url.slice(0, 2000) : null,
-				image_url: typeof g.image_url === 'string' && /^https:\/\//.test(g.image_url) ? g.image_url.slice(0, 2000) : null,
-				price_cents: typeof g.price_cents === 'number' && Number.isFinite(g.price_cents) ? Math.max(0, Math.round(g.price_cents)) : null,
-				currency: typeof g.currency === 'string' && /^[A-Z]{3}$/.test(g.currency) ? g.currency : null,
-				store: typeof g.store === 'string' ? g.store.slice(0, 60) : null
-			}));
-		if (!gifts.length) return fail(400, { error: 'Pick a gift or two first.' });
-		const { results: have } = await locals.db.prepare('SELECT title, url FROM couple_ideas WHERE exchange_id = ? AND a = ? AND b = ?').bind(x.id, pair[0], pair[1]).all<{ title: string; url: string | null }>();
-		const seen = new Set(have.flatMap((h) => [h.url, h.title.toLowerCase()]).filter(Boolean));
-		const adding = gifts.filter((g) => !seen.has(g.title.toLowerCase()) && !(g.url && seen.has(g.url))).slice(0, Math.max(0, MAX_IDEAS - have.length));
-		if (adding.length)
-			await locals.db.batch(
-				adding.map((g) =>
-					locals.db
-						.prepare(
-							`INSERT INTO couple_ideas (id, exchange_id, a, b, title, url, image_url, price_cents, currency, store, added_by)
-							 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-						)
-						.bind(newId('cid'), x.id, pair[0], pair[1], g.title, g.url, g.image_url, g.price_cents, g.currency ?? (g.price_cents != null ? 'USD' : null), g.store, locals.user.id)
-				)
-			);
-		return { addedMany: adding.length, notice: adding.length < gifts.length ? 'Some were already on here (or that’s plenty of ideas), so they weren’t added twice.' : null };
+		return addCoupleIdeas(locals, couple, picked);
 	},
 	/** Gifts from your own wish list (or your kids'), linked so they're taken in both places at once. */
 	addFromList: async ({ request, locals, params }) => {

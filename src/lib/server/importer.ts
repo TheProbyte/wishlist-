@@ -884,6 +884,54 @@ function parseProductTiles(html: string, base: URL): ImportHint[] {
 	return [...byAsin.values()].filter((h) => h.title && !/^(see|shop|buy|add to|view|more)\b/i.test(h.title));
 }
 
+/**
+ * An Amazon registry's gift grid (wedding, baby and other registries). Amazon's registry page
+ * doesn't carry the gifts; it loads them afterwards from this grid, where each gift is a tile
+ * ("faceout") with its name, photo, link, price and how many are wanted and bought. Gifts that
+ * are already all bought are left out.
+ */
+export function parseAmazonRegistry(html: string, base: URL): ImportHint[] {
+	const out: ImportHint[] = [];
+	const seen = new Set<string>();
+	const starts = [...html.matchAll(/<div\b[^>]*class=["'][^"']*\bgr-single-faceout\b[^"']*["'][^>]*>/gi)];
+	starts.forEach((m, i) => {
+		const tile = html.slice(m.index!, starts[i + 1]?.index ?? Math.min(html.length, m.index! + 40000));
+		const attr = (name: string) => {
+			const q = tile.match(new RegExp(`${name}=(?:"([^"]*)"|'([^']*)')`, 'i'));
+			return q ? (q[1] ?? q[2]) : undefined;
+		};
+		const pick = attr('data-faceout-select');
+		let info: { itemid?: string; producttitle?: string } = {};
+		try {
+			info = pick ? JSON.parse(decode(pick)) : {};
+		} catch {
+			info = {};
+		}
+		const asin = info.itemid?.match(/ASIN:([A-Z0-9]{10})/i)?.[1]?.toUpperCase() ?? tile.match(/\/dp\/([A-Z0-9]{10})/)?.[1];
+		if (!asin || seen.has(asin)) return;
+		const bought = tile.match(/gr-faceout-purchased-quantity["'][^>]*>\s*(\d+)\s*<\/span>\s*of\s*(\d+)/i);
+		if (bought && Number(bought[1]) >= Number(bought[2])) return;
+		const named = tile.match(/<h2\b[^>]*aria-label=(?:"([^"]*)"|'([^']*)')/i)?.slice(1).find(Boolean);
+		const title = decode(info.producttitle ?? named ?? '').trim();
+		if (!title) return;
+		seen.add(asin);
+		// The tile's own price comes first; "List:" prices and loading placeholders aren't it.
+		const price = [...tile.matchAll(/class=["']a-offscreen["'][^>]*>([^<]*)</gi)].map((x) => text(x[1])).find((x) => /^[^\d]{0,4}\d[\d.,]*$/.test(x));
+		out.push({ url: `https://${base.hostname}/dp/${asin}`, title, image_url: photoIn(tile), price: price ?? null, currency: amazonCurrency(base.hostname) });
+	});
+	return out;
+}
+
+/** Where an Amazon registry page's gift grid is, read from the page (its id and kind). */
+export function registryGridUrl(html: string, page: URL): URL | null {
+	const id = html.match(/"guestRegistryId"\s*:\s*"([A-Z0-9]{6,20})"/i)?.[1] ?? page.pathname.match(/\/guest-view\/([A-Z0-9]{6,20})(?:[/?#]|$)/i)?.[1];
+	const kind = html.match(/"eventType"\s*:\s*"([a-z_-]{2,30})"/i)?.[1] ?? (/\/wedding\//i.test(page.pathname) ? 'wedding' : null);
+	if (!id || !kind) return null;
+	const grid = new URL(`/registries/gl/widget/product-grid-container/${id}`, `https://${page.hostname}`);
+	grid.search = new URLSearchParams({ eventType: kind, ctaType: 'Purchase', sort: 'priority', sortDirection: 'desc' }).toString();
+	return grid;
+}
+
 export interface WishlistImport {
 	items: ImportHint[];
 	blocked: boolean;
@@ -947,6 +995,21 @@ export async function importAmazonWishlist(input: string, fetcher: typeof fetch 
 		const res = await fetcher(url.toString(), { headers: BROWSER_HEADERS, redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) });
 		const html = await readCapped(res);
 		const base = new URL(res.url || url.toString());
+		// A registry: its page has no gifts in it (only the odd ad), they come from its gift grid.
+		const grid = registryGridUrl(html, base);
+		if (grid) {
+			try {
+				const r = await fetcher(grid.toString(), {
+					headers: { ...BROWSER_HEADERS, referer: base.toString(), 'x-requested-with': 'XMLHttpRequest' },
+					redirect: 'follow',
+					signal: AbortSignal.timeout(TIMEOUT_MS)
+				});
+				const gifts = r.ok ? parseAmazonRegistry(await readCapped(r), base) : [];
+				if (gifts.length) return { items: gifts.slice(0, WISHLIST_MAX_ITEMS), blocked: false };
+			} catch {
+				/* read the page itself, below */
+			}
+		}
 		const items = parseAmazonWishlist(html, base);
 		if (items.length) {
 			// The rest of the list, page by page, until Amazon says that's the end.

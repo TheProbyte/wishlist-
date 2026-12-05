@@ -33,9 +33,32 @@ function grab(origin: string) {
 		return best ? best.replace(/\._[^/]*_\./, '.') : null;
 	};
 	let data: unknown;
-	if (/amazon\./.test(location.host) && /wishlist|registr/.test(location.pathname)) {
+	// A list rather than one product: wish lists, gift lists, and wedding and baby registries.
+	const isList = /amazon\./.test(location.host) && !/\/(dp|gp\/product)\//.test(location.pathname) && /wishlist|registr|\/wedding\/|\/baby-reg\/|guest-view|\/gl\//.test(location.pathname);
+	if (isList) {
 		const items: { url: string }[] = [];
-		d.querySelectorAll('li[data-itemid]').forEach((li) => {
+		// Registries: each gift is a tile with its name, photo, price, and how many are still wanted.
+		const taken: Record<string, boolean> = {};
+		d.querySelectorAll('.gr-single-faceout').forEach((tile) => {
+			let info: { itemid?: string; producttitle?: string } = {};
+			try {
+				info = JSON.parse(tile.querySelector('[data-faceout-select]')?.getAttribute('data-faceout-select') || '{}');
+			} catch {
+				info = {};
+			}
+			const link = tile.querySelector('a[href*="/dp/"]') as HTMLAnchorElement | null;
+			const asin = ((info.itemid || '').match(/ASIN:([A-Z0-9]{10})/) || (link ? link.href.match(/\/dp\/([A-Z0-9]{10})/) : null) || [])[1];
+			if (!asin || taken[asin]) return;
+			const bought = t(tile.querySelector('.gr-faceout-registry-content')).match(/(\d+)\s*of\s*(\d+)\s*purchased/i);
+			if (bought && Number(bought[1]) >= Number(bought[2])) return;
+			const h2 = tile.querySelector('h2');
+			const title = info.producttitle || (h2 && h2.getAttribute('aria-label')) || t(h2);
+			if (!title) return;
+			taken[asin] = true;
+			const price = Array.from(tile.querySelectorAll('.a-offscreen')).map((e) => t(e)).find((x) => /^[^\d]{0,4}\d[\d.,]*$/.test(x)) || '';
+			items.push({ url: location.origin + '/dp/' + asin, title, image_url: photo(tile), price } as { url: string });
+		});
+		if (!items.length) d.querySelectorAll('li[data-itemid]').forEach((li) => {
 			const a = li.querySelector('a[id^="itemName_"]') as HTMLAnchorElement | null;
 			if (!a) return;
 			const p = li.getAttribute('data-price');

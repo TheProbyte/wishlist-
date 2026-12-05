@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import Modal from './Modal.svelte';
@@ -29,7 +29,8 @@
 		extra = {},
 		onsaved,
 		ondrop,
-		onfail
+		onfail,
+		top
 	}: {
 		open?: boolean;
 		draft: Draft | null;
@@ -50,6 +51,8 @@
 		ondrop?: (id: string, mode: 'list' | 'everywhere') => void;
 		/** ...and is told if the server said no (the page has already been refreshed back). */
 		onfail?: (message: string) => void;
+		/** Shown first in the sheet (the add page puts "who's it for?" here). */
+		top?: Snippet;
 	} = $props();
 
 	// Editable copy of the draft. Re-seeded whenever a new draft arrives (e.g. when the import finishes).
@@ -75,6 +78,12 @@
 	let saving = $state(false);
 	let showImageUrl = $state(false);
 	let onLists = $state<string[]>([]);
+	// Who it's for changed (the add page): only lists that are still on offer stay ticked.
+	$effect(() => {
+		const offered = new Set(lists.map((l) => l.id));
+		const kept = untrack(() => onLists).filter((id) => offered.has(id));
+		if (kept.length !== untrack(() => onLists).length) onLists = kept;
+	});
 	let uploading = $state(false);
 	let duplicate = $state<{ id: string; title: string } | null>(null);
 	let allowDuplicate = $state(false);
@@ -268,6 +277,7 @@
 		{#each onLists as l (l)}<input type="hidden" name="in_list" value={l} />{/each}
 		{#each Object.entries(extra) as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
 
+		{#if top}<div class="mb-5">{@render top()}</div>{/if}
 		{#if loading}
 			<!-- The three signature stripes, running while the shop's page is read. -->
 			<div class="stripes-run -mt-5 mb-5 h-1.5 rounded-full sm:-mt-5" role="progressbar" aria-label="Fetching the gift’s details"></div>

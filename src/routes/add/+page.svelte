@@ -31,6 +31,10 @@
 	let importing = $state(false);
 
 	const scope = $derived(data.scopes.find((s) => s.id === scopeId) ?? data.scopes[0]);
+	// Or one of your shared lists with your partner (a couples Secret Santa).
+	const shared = $derived(data.shared.find((sh) => `shared:${sh.id}` === scopeId) ?? null);
+	const choices = $derived(data.scopes.length > 1 || data.shared.length > 0);
+	const whose = $derived(shared ? `your shared list with ${shared.partner}` : scope.id === data.scopes[0].id ? 'your wish list' : `${scope.name}’s wish list`);
 	const picked = $derived(wishlist.filter((w) => w.pick));
 
 	function firstUrl(text: string | null): string | null {
@@ -135,27 +139,35 @@
 
 	function savedGift() {
 		saved = true;
-		doneMessage = `Added to ${scope.id === data.scopes[0].id ? 'your' : `${scope.name}’s`} wish list.`;
+		doneMessage = `Added to ${whose}.`;
 		phase = 'done';
 	}
 </script>
 
 <svelte:head><title>Add a gift · The Giver</title></svelte:head>
 
-<div class="mx-auto max-w-3xl">
-	<h1 class="display mb-6 text-[38px] leading-tight">Add a gift</h1>
-
-	{#if data.scopes.length > 1 && phase !== 'done'}
-		<div class="mb-6">
-			<span class="label">Who’s it for?</span>
-			<div class="flex flex-wrap gap-2">
+{#snippet whoFor()}
+	<span class="label">Who’s it for?</span>
+	<div class="flex flex-wrap gap-2">
 				{#each data.scopes as s (s.id)}
-					<button class="chip {scopeId === s.id ? 'chip-on' : 'hover:text-fg'}" aria-pressed={scopeId === s.id} onclick={() => { scopeId = s.id; importLists = []; }}>
+					<button type="button" class="chip {scopeId === s.id ? 'chip-on' : 'hover:text-fg'}" aria-pressed={scopeId === s.id} onclick={() => { scopeId = s.id; importLists = []; }}>
 						<Icon name={s.id === data.scopes[0].id ? 'gift' : 'teddy'} size={15} />{s.name}
 					</button>
 				{/each}
+				{#each data.shared as sh (sh.id)}
+					{@const on = scopeId === `shared:${sh.id}`}
+					<button type="button" class="chip {on ? 'chip-on' : 'hover:text-fg'}" aria-pressed={on} title="Your shared list in {sh.santa}" onclick={() => { scopeId = `shared:${sh.id}`; importLists = []; }}>
+						<Icon name="people" size={15} />{`You & ${sh.partner}`}<span class="text-xs font-normal opacity-75">{' · shared'}</span>
+					</button>
+				{/each}
 			</div>
-		</div>
+{/snippet}
+
+<div class="mx-auto max-w-3xl">
+	<h1 class="display mb-6 text-[38px] leading-tight">Add a gift</h1>
+
+	{#if choices && phase !== 'done'}
+		<div class="mb-6">{@render whoFor()}</div>
 	{/if}
 
 	{#if phase === 'loading'}
@@ -216,14 +228,18 @@
 			};
 			}}
 		>
-			<input type="hidden" name="scope" value={scope.id} />
+			<input type="hidden" name="scope" value={shared ? scopeId : scope.id} />
 			<input type="hidden" name="items" value={JSON.stringify(picked.map((w) => ({ url: w.url, title: w.title, image_url: w.image_url, price_cents: w.price_cents, currency: w.currency, store: w.store, category_id: w.category_id })))} />
 			{#each importLists as l (l)}<input type="hidden" name="in_list" value={l} />{/each}
 
 			<div class="card mb-5 p-4">
 				<p class="font-bold">Found {wishlist.length} {wishlist.length === 1 ? 'gift' : 'gifts'} on that wish list</p>
-				<p class="mt-1 text-sm text-fg-muted">Untick any you don’t want. They’ll go in {scope.id === data.scopes[0].id ? 'your' : `${scope.name}’s`} Everything list{scope.lists.length ? ', and on any lists you pick below' : ''}.</p>
-				{#if scope.lists.length}
+				{#if shared}
+					<p class="mt-1 text-sm text-fg-muted">Untick any you don’t want. They’ll go on {whose}.</p>
+				{:else}
+					<p class="mt-1 text-sm text-fg-muted">Untick any you don’t want. They’ll go in {scope.id === data.scopes[0].id ? 'your' : `${scope.name}’s`} Everything list{scope.lists.length ? ', and on any lists you pick below' : ''}.</p>
+				{/if}
+				{#if scope.lists.length && !shared}
 					<div class="mt-3 flex flex-wrap gap-1.5">
 						{#each scope.lists as l (l.id)}
 							{@const on = importLists.includes(l.id)}
@@ -260,7 +276,7 @@
 				<h2 class="display text-3xl">Wrapped!</h2>
 				<p class="mt-2 text-fg-muted">{doneMessage}</p>
 				<div class="mt-6 flex flex-wrap justify-center gap-2">
-					<a href="/lists/{scope.master}" class="btn-primary">See the list</a>
+					<a href={shared ? `/santa/${shared.id}/ours` : `/lists/${scope.master}`} class="btn-primary">See the list</a>
 					<button class="btn-ghost" onclick={() => { history.replaceState(null, '', '/add'); notice = null; phase = 'empty'; }}>Add another</button>
 				</div>
 			</div>
@@ -268,17 +284,16 @@
 	{/if}
 </div>
 
-{#key scopeId}
-	<ItemEditor
+<ItemEditor
 		bind:open={editorOpen}
 		{draft}
 		{notice}
 		categories={data.categories}
-		lists={scope.lists}
-		sizes={scope.sizes}
-		extra={{ scope: scope.id }}
+		lists={shared ? [] : scope.lists}
+		sizes={shared ? {} : scope.sizes}
+		extra={{ scope: shared ? scopeId : scope.id }}
 		saveLabel="Add gift"
 		onsaved={savedGift}
+		top={choices ? whoFor : undefined}
 	/>
-{/key}
 {#if form?.error && phase === 'gift'}<p class="mt-4 text-center text-sm font-bold text-rust-300">{form.error}</p>{/if}

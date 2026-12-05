@@ -396,3 +396,36 @@ test('Amazon: every kind of list is read as a list, products are not', async () 
 	for (const link of ['https://www.amazon.com/dp/B08N5WRWNW', 'https://www.amazon.com/Echo-Dot/dp/B08N5WRWNW?th=1', 'https://www.target.com/registry/abc'])
 		assert.ok(!isAmazonWishlist(new URL(link)), link);
 });
+
+import { parseAmazonRegistry, registryGridUrl } from '../src/lib/server/importer.ts';
+
+test('Amazon registry: reads the gift grid, skips gifts already bought', () => {
+	const tile = (asin: string, title: string, bought: string, prices: string[]) =>
+		`<div class="a-section gr-single-faceout gr-faceout-card"><span data-faceout-select='{"itemid":"ASIN:${asin}","producttitle":"${title}"}'></span>` +
+		`<a href="/dp/${asin}?ref=x"><img class="gr-faceout-image" src="https://m.media-amazon.com/images/I/81${asin}._AC_SR180_.jpg"></a>` +
+		`<h2 aria-label="${title}">${title}</h2>${prices.map((p) => `<span class="a-offscreen">${p}</span>`).join('')}` +
+		`<div class="gr-faceout-registry-content"><span class="gr-faceout-purchased-quantity">${bought.split(' of ')[0]}</span> of ${bought.split(' of ')[1]} purchased</div></div>`;
+	const html = [
+		tile('B0AAAAAAA1', 'Heroes&#39; Feast: The Official Cookbook', '0 of 1', ['$24.99', 'List: $35.00']),
+		tile('B0AAAAAAA2', 'Stand mixer', '1 of 1', ['$299.00']),
+		tile('B0AAAAAAA3', 'Towel set', '1 of 2', ['List: $40.00', '$31.50'])
+	].join('');
+	const items = parseAmazonRegistry(html, new URL('https://www.amazon.com/wedding/guest-view/2K0OY1FINDAN'));
+	assert.deepEqual(
+		items.map((i) => [i.url, i.title, i.price]),
+		[
+			['https://www.amazon.com/dp/B0AAAAAAA1', 'Heroes\' Feast: The Official Cookbook', '$24.99'],
+			['https://www.amazon.com/dp/B0AAAAAAA3', 'Towel set', '$31.50']
+		]
+	);
+	assert.match(items[0].image_url ?? '', /m\.media-amazon\.com\/images\/I\/81B0AAAAAAA1/);
+});
+
+test('Amazon registry: where its gift grid is', () => {
+	const page = new URL('https://www.amazon.com/wedding/guest-view/2K0OY1FINDAN');
+	const fromPage = registryGridUrl('<script>var grPageInfo = {"guestRegistryId":"2K0OY1FINDAN","eventType":"wedding"}</script>', page);
+	assert.equal(fromPage?.pathname, '/registries/gl/widget/product-grid-container/2K0OY1FINDAN');
+	assert.equal(fromPage?.searchParams.get('eventType'), 'wedding');
+	assert.equal(registryGridUrl('', page)?.searchParams.get('eventType'), 'wedding');
+	assert.equal(registryGridUrl('', new URL('https://www.amazon.com/hz/wishlist/ls/ABC')), null);
+});
